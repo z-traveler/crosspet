@@ -132,7 +132,7 @@ input[type=range] { width: 150px; accent-color: var(--accent); }
 </div>
 
 <nav class="tabs" id="tabs">
-  <button data-tab="look">外观</button><button data-tab="character">角色</button><button data-tab="quota">额度</button><button data-tab="ai">接入 AI</button><button data-tab="general">通用</button><button data-tab="news">新功能</button>
+  <button data-tab="look">外观</button><button data-tab="character">角色</button><button data-tab="quota">额度</button><button data-tab="ai">接入 AI</button><button data-tab="plugin" id="pluginTabBtn" class="hidden">插件</button><button data-tab="general">通用</button><button data-tab="news">新功能</button>
 </nav>
 
 <div class="card" data-tab="look">
@@ -232,12 +232,15 @@ input[type=range] { width: 150px; accent-color: var(--accent); }
     <div class="ctl"><button data-action="devConsole">打开</button></div></div>
 </div>
 
+<div class="card hidden" data-tab="plugin" id="pluginSettingsCard"></div>
+
 <div id="toast"></div>
 
 <script src="text-size.js"></script>
 <script src="plugin-update.js"></script>
 <script src="whats-new.js"></script>
 <script src="qq-group.js"></script>
+<script src="plugin-host.js"></script>
 <script>
 document.getElementById('qqCtl').append(QQGroup.button())
 // 和宿主（macOS 的 WKWebView / Windows 的 WebView2）通信：页面发 {cmd, ...}，宿主改完设置后调 setState(state) 把最新状态推回来
@@ -288,6 +291,7 @@ function setState(s) {
   gn.classList.toggle('warn', !!s.gptQuotaNote)
   renderIntegrations(s.integrations)
   renderMultiPets(s)
+  window.CrossPetPluginHost?.applySettingsState?.(s)
 }
 
 // ---- 多桌宠（角色页）：开关关着时两个选项收起；「她们的友谊」开关打开过、又有记录才显示，关着时灰掉 ----
@@ -493,6 +497,8 @@ for (const r of document.querySelectorAll('input[name=petsRest]')) r.onchange = 
 
 // 标签页：记住上次看的是哪一页（每个人自己的小习惯，存不下也没关系）
 function showTab(tab) {
+  if (tab === 'ai' && state?.pluginCaps?.disableNativeIntegrations) tab = 'look'
+  if (tab === 'plugin' && state && !state.pluginCaps?.hasSettingsTab) tab = 'look'
   if (!document.querySelector(`.card[data-tab="${tab}"]`)) tab = 'look'
   for (const el of document.querySelectorAll('[data-tab]')) el.classList.toggle('on', el.dataset.tab === tab)
   try { localStorage.setItem('crosspet-settings-tab', tab) } catch {}

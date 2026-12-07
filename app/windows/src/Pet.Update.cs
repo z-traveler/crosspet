@@ -26,6 +26,7 @@ namespace CrossPet
         static readonly HttpClient download = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
         async Task CheckForUpdate(bool manual = false)
         {
+            if (Plugins.PluginManager.Capabilities.DisableUpstreamUpdate) return;
             try
             {
                 Dictionary<string, object> body = null;
@@ -88,6 +89,7 @@ namespace CrossPet
         /// </summary>
         async Task SelfUpdate()
         {
+            if (Plugins.PluginManager.Capabilities.DisableUpstreamUpdate) return;
             if (updating || !(latestRelease is var (tag, page)) || updateZip == null) return;
             if (MessageBox.Show($"更新到 {tag}？\n\n会自动下载（约 20 MB）、安装并重新打开，设置、角色和 AI 接入都保留。",
                     "CrossPet 更新", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;

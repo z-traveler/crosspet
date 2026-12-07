@@ -134,6 +134,9 @@ static class Program
         var half = Make(Path.Combine(icRoot, "half"), "web", "tools", "python");
         Check("安装检查：删到一半的列出缺了哪些", string.Join(",", InstallCheck.Missing(half)) == "characters,integrations");
         Check("安装检查：目录不存在时全缺", InstallCheck.Missing(Path.Combine(icRoot, "nope")).Count == 5);
+        var slim = Make(Path.Combine(icRoot, "slim"), "characters", "web");
+        Check("安装检查：禁用原生接入时仅要求 characters 和 web", InstallCheck.Missing(slim, true).Count == 0 && InstallCheck.Missing(slim).Count == 3);
+        Check("安装检查：禁用原生接入但缺 characters 时仍拦截", string.Join(",", InstallCheck.Missing(half, true)) == "characters");
         var cache = Path.Combine(icRoot, "CrossPet-update");
         Check("修复包：没有缓存时找不到", InstallCheck.RepairPackage(cache) == null);
         var oldPkg = Make(Path.Combine(cache, "v1.3.3", "CrossPet"), "characters", "web", "integrations", "tools", "python");
@@ -402,6 +405,14 @@ static class Program
             var h3 = AntigravityQuota.PickHub(new[] { (H("{\"pid\":10,\"csrfToken\":\"tok\"}"), now) }, alive);
             Check("hub：没写端口 = port 为 null（回头查监听端口）", h3 != null && h3.Value.port == null);
         }
+
+        // 多显示器贴边：双屏各自工作区左右边缘都可贴边，画布变宽时不放大触发距离
+        Check("多屏贴边：主屏外侧左边 -> left", DockRule.EdgeSide(-60, 260, 0, 1920, 260, 260) == "left");
+        Check("多屏贴边：主屏内侧右边（接副屏）-> right", DockRule.EdgeSide(1740, 260, 0, 1920, 260, 260) == "right");
+        Check("多屏贴边：副屏内侧左边（接主屏）-> left", DockRule.EdgeSide(1860, 260, 1920, 3840, 260, 260) == "left");
+        Check("多屏贴边：副屏外侧右边 -> right", DockRule.EdgeSide(3660, 260, 1920, 3840, 260, 260) == "right");
+        Check("多屏贴边：副屏中间 -> null", DockRule.EdgeSide(2700, 260, 1920, 3840, 260, 260) == null);
+        Check("多屏贴边：画布变宽按人物宽算距离，不误触发", DockRule.EdgeSide(1950, 520, 1920, 3840, 260, 520) == null);
 
         Console.WriteLine(fails == 0 ? "全部通过" : $"{fails} 项失败");
         return fails == 0 ? 0 : 1;

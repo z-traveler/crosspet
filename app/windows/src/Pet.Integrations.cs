@@ -65,6 +65,7 @@ namespace CrossPet
 
         void WatchClaudeConfig()
         {
+            if (Plugins.PluginManager.Capabilities.DisableNativeIntegrations) return;
             RefreshSeen();
             if (!ready) return;
             DateTime stamp;
@@ -78,6 +79,7 @@ namespace CrossPet
         }
         void HealIntegrations()
         {
+            if (Plugins.PluginManager.Capabilities.DisableNativeIntegrations) return;
             healTimes.RemoveAll(t => (DateTime.UtcNow - t).TotalHours >= 1);
             if (healTimes.Count >= 6 || !File.Exists(Store.Python)) return;
             Task.Run(() =>
@@ -94,6 +96,13 @@ namespace CrossPet
 
         public void RefreshIntegrated(Action done = null)
         {
+            if (Plugins.PluginManager.Capabilities.DisableNativeIntegrations)
+            {
+                integrated = new List<string>();
+                PushSettings();
+                done?.Invoke();
+                return;
+            }
             Task.Run(() =>
             {
                 var r = RunIntegrate("installed").output;
@@ -109,6 +118,7 @@ namespace CrossPet
         /// 只提醒、不自动更新——改别家配置一律让用户自己点「更新」。和 macOS 版 refreshPlugins 一致</summary>
         void RefreshPlugins(bool tellPet = false)
         {
+            if (Plugins.PluginManager.Capabilities.DisableNativeIntegrations) return;
             Task.Run(() =>
             {
                 var (output, code) = RunIntegrate("plugins");
@@ -175,6 +185,7 @@ namespace CrossPet
                     return d;
                 }).ToList(),
                 ["plugins"] = Store.Json.DeserializeObject(pluginStatus),
+                ["pluginCaps"] = PluginCapabilitiesObj(),
                 ["integrations"] = integrated == null ? null : IntegrationTargets.Select(t => new Dictionary<string, object>
                     { ["id"] = t.id, ["label"] = t.label, ["note"] = t.note, ["installed"] = integrated.Contains(t.id),
                       ["lastSeen"] = SeenAt(SeenKeys.TryGetValue(t.id, out var sk) ? sk : "") is double ts ? (object)(Now - ts) : null }).ToList(),
@@ -293,6 +304,9 @@ namespace CrossPet
                         case "characterWindow": OpenCharacterWindow(); break;
                     }
                     break;
+                default:
+                    if (Plugins.PluginManager.DispatchWebMessage("settings", msg)) return;
+                    break;
             }
             PushSettings();
         }
@@ -306,6 +320,7 @@ namespace CrossPet
         // ---------------- 接入 AI：用随包 Python 跑和 macOS 共用的 tools/integrate.py ----------------
         void Integrate(string action, string target, string label)
         {
+            if (Plugins.PluginManager.Capabilities.DisableNativeIntegrations) return;
             if (!File.Exists(Store.Python)) { MessageBox.Show("没找到随包的 Python，请用完整的安装包重新安装。", "CrossPet AI 接入"); return; }
             Task.Run(() =>
             {

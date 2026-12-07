@@ -24,7 +24,7 @@ namespace CrossPet
 
         void RefreshQuota()
         {
-            if (!ready) return;
+            if (!ready || Plugins.PluginManager.Capabilities.DisableLocalQuota) return;
             if (Store.Flag("agyQuota")) _ = RefreshGeminiQuota();
         }
 
@@ -46,7 +46,7 @@ namespace CrossPet
 
         async void RefreshCodexQuota(CodexWhy why)
         {
-            if (!ready || !Store.Flag("gptQuota") || codexInFlight) return;
+            if (!ready || Plugins.PluginManager.Capabilities.DisableLocalQuota || !Store.Flag("gptQuota") || codexInFlight) return;
             if (why == CodexWhy.Tick && (userHidden || sessionLocked)) return;
             var since = (DateTime.UtcNow - codexLiveAt).TotalSeconds;
             var ask = why == CodexWhy.Now || (why == CodexWhy.TurnEnd && since >= 20) || (why == CodexWhy.Tick && CodexTickDue(since, codexBusyAt.HasValue ? (DateTime.UtcNow - codexBusyAt.Value).TotalSeconds : (double?)null));
@@ -96,7 +96,7 @@ namespace CrossPet
         Dictionary<string, object> agyLast; DateTime agyLastAt;   // 最后一次问到的 Gemini 额度：Antigravity 关了 / 问不到时接着显示它，并标上时间（同 codexLast）
         async Task RefreshGeminiQuota()
         {
-            if (askingGemini) return;
+            if (askingGemini || Plugins.PluginManager.Capabilities.DisableLocalQuota) return;
             askingGemini = true;
             try
             {

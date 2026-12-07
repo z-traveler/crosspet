@@ -98,11 +98,13 @@ namespace CrossPet
 
         /// <summary>主桌宠页面 WebMessageReceived 里调：companions / companionLeave / companionCall / eggAllowed / friendship。
         /// 不按开关挡：开关关掉时页面要发一次 [] 让外壳关窗口，关着时集合也要开窗口；页面在关着、没集合时本来就不发</summary>
-        void HandleCompanionMessage(Dictionary<string, object> m)
+        bool HandleCompanionMessage(Dictionary<string, object> m)
         {
-            if (m.TryGetValue("companionLeave", out var lv) && lv is string leaveId) CompanionLeave(leaveId);
+            var handled = false;
+            if (m.TryGetValue("companionLeave", out var lv) && lv is string leaveId) { CompanionLeave(leaveId); handled = true; }
             if (m.TryGetValue("companions", out var cv) && cv is object[] list)
             {
+                handled = true;
                 // gathering：页面说正集合着（菜单显示「解散」；开关关着时也要转发）
                 var was = CompanionsForwarding;
                 pageGathering = m.TryGetValue("gathering", out var g) && g is bool gb && gb;
@@ -111,12 +113,13 @@ namespace CrossPet
                 SyncCompanions(list);
                 if (CompanionsForwarding && !was) StartForwarding();
             }
-            if (m.TryGetValue("companionsPrepare", out var prep) && prep is Dictionary<string, object> pd) PrepareCompanions(pd);
-            if (m.TryGetValue("companionCall", out var call) && call is Dictionary<string, object> cd) CompanionCall(cd);
-            if (m.TryGetValue("eggAllowed", out var ea) && ea is bool ok) eggAllowed = ok;
-            if (m.TryGetValue("friendship", out var fr) && fr is object[] rows) { friendshipRows = rows; PushSettings(); }
-            if (m.TryGetValue("friendshipStore", out var fs) && fs is Dictionary<string, object> store) SaveFriendshipFile(store);
-            HandleNotebookMessage(m);   // 小本子：notebookStore、notebookBackfill（Pet.Notebook.cs）
+            if (m.TryGetValue("companionsPrepare", out var prep) && prep is Dictionary<string, object> pd) { PrepareCompanions(pd); handled = true; }
+            if (m.TryGetValue("companionCall", out var call) && call is Dictionary<string, object> cd) { CompanionCall(cd); handled = true; }
+            if (m.TryGetValue("eggAllowed", out var ea) && ea is bool ok) { eggAllowed = ok; handled = true; }
+            if (m.TryGetValue("friendship", out var fr) && fr is object[] rows) { friendshipRows = rows; PushSettings(); handled = true; }
+            if (m.TryGetValue("friendshipStore", out var fs) && fs is Dictionary<string, object> store) { SaveFriendshipFile(store); handled = true; }
+            if (HandleNotebookMessage(m)) handled = true;   // 小本子：notebookStore、notebookBackfill（Pet.Notebook.cs）
+            return handled;
         }
 
         // ---- 友谊的备份（数据目录里的 friendship.json）----
@@ -152,7 +155,7 @@ namespace CrossPet
                 try { companions[id] = new Companion(this, env, info); }
                 catch (Exception e) { Store.Log("开额外桌宠窗口失败: " + e.Message); }
             }
-            foreach (var kv in companions.Where(kv => !seen.Contains(kv.Key)).ToList()) kv.Value.Close();
+            foreach (var kv in companions.Where(kv => !kv.Value.IsPluginManaged && !seen.Contains(kv.Key)).ToList()) kv.Value.Close();
         }
 
         void CompanionLeave(string id)
@@ -220,7 +223,7 @@ namespace CrossPet
         {
             pageGathering = false;
             if (MultiPetsOn) return;
-            CloseAllCompanions();
+            foreach (var c in AllCompanions.Concat(parkedCompanions.Values.ToList()).Where(c => !c.IsPluginManaged)) c.Close();
             // 关着开关集合过：页面发过 eggAllowed:false，重新载入后的页面在开关关着时不会再发 true，「召唤彩蛋」会一直灰着。
             // 窗口都关了、回到单只，这里自己放开（菜单每次打开时重新生成，下次打开就不灰了）
             eggAllowed = true;
@@ -364,7 +367,7 @@ namespace CrossPet
         {
             charStates[id] = (json, pose, at);
             if (!CompanionsForwarding || Paused || clientStateSeen.Contains(id)) return;
-            foreach (var c in companions.Values.Where(c => c.Character == id && c.Client != null)) c.ApplyState(json, pose);
+            foreach (var c in companions.Values.Where(c => !c.IsPluginManaged && c.Character == id && c.Client != null)) c.ApplyState(json, pose);
         }
 
         /// <summary>会话表变了（Poll 读到 &lt;角色&gt;-sessions.json 时调）：每只拿她自己客户端的那份</summary>
@@ -372,7 +375,7 @@ namespace CrossPet
         {
             sessionsText[id] = json;
             if (!CompanionsForwarding || Paused) return;
-            foreach (var c in companions.Values.Where(c => c.Character == id)) c.Js($"setSessions({Q(id)}, {SessionsFor(c)})");
+            foreach (var c in companions.Values.Where(c => !c.IsPluginManaged && c.Character == id)) c.Js($"setSessions({Q(id)}, {SessionsFor(c)})");
         }
 
         /// <summary>只留她客户端的会话；没写 client 的旧条目按角色名算客户端（和 companions.js 的 clientsOf 一样）。还没收编客户端的集合那只：空的</summary>
@@ -401,6 +404,7 @@ namespace CrossPet
         /// <summary>新开的那只页面加载完（或换了客户端）：会话、状态、额度先补一遍</summary>
         internal void FeedCompanion(Companion c)
         {
+            if (c.IsPluginManaged) { FeedOriginCompanion(c); return; }
             if (Paused) return;
             c.Js($"setSessions({Q(c.Character)}, {SessionsFor(c)})");
             // at 是状态文件的写入时间，只用来判断新不新（和 Poll 一样只认 10 分钟内的）；她贴边跑不跑出来按交给她的时间算（见 Companion.ApplyState）

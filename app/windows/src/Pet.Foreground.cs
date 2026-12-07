@@ -26,6 +26,13 @@ namespace CrossPet
         /// <summary>why：记进换角色记录的原因（front 切了前台 / host 前台程序换了模型 / startup 刚启动），和 macOS 一致</summary>
         void FollowForeground(string why = "front")
         {
+            if (Plugins.PluginManager.Capabilities.DisableForegroundSwitch)
+            {
+                frontIsAI = false;
+                frontIsShell = Native.ForegroundIsShell();
+                ApplyLayer();
+                return;
+            }
             var exe = Native.ForegroundExe();
             var map = Store.ReadJson(Store.AppMap);
             var match = exe == "" ? null : map?.FirstOrDefault(kv => string.Equals(kv.Key, exe, StringComparison.OrdinalIgnoreCase)).Value as string;
@@ -42,6 +49,7 @@ namespace CrossPet
 
         async Task FollowEvent(string id)
         {
+            if (Plugins.PluginManager.Capabilities.DisableForegroundSwitch) return;
             // 即使新事件属于当前角色，也必须退休还在等网页答复的旧选择。
             var generation = ++followEventGeneration;
             if (!ready || Paused || !Store.Flag("followEvents") || id == current) return;

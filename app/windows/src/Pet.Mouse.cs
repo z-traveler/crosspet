@@ -30,7 +30,7 @@ namespace CrossPet
             if (json == lastHitRects || json == "null") return;
             lastHitRects = json;
             if (!(Store.Json.DeserializeObject(Store.Json.Deserialize<string>(json)) is object[] list)) return;
-            var zoom = (double)Host.Width / pageW;   // 网页像素 → 窗口里的物理像素（画布可能因为文字大小比 260 宽）
+            var zoom = IsCompactMode ? (double)Host.Width / Math.Max(1, compactW) : (double)Host.Width / pageW;   // 网页像素 → 窗口里的物理像素（画布可能因为文字大小比 260 宽）
             Host.SetHitRects(list.OfType<object[]>().Where(r => r.Length == 4).Select(r => new System.Drawing.Rectangle(
                 (int)Math.Floor(Convert.ToDouble(r[0]) * zoom), (int)Math.Floor(Convert.ToDouble(r[1]) * zoom),
                 (int)Math.Ceiling(Convert.ToDouble(r[2]) * zoom), (int)Math.Ceiling(Convert.ToDouble(r[3]) * zoom))));
@@ -52,6 +52,7 @@ namespace CrossPet
 
         void Drag()
         {
+            if (IsCompactMode) return;
             Undock();
             // 甩：拖动时横向来回反转方向（记住这个方向上的最远点，往回超过 18（按 100% 缩放算）算一次反转），0.9 秒内两次以上就算在甩（惹她生气）
             var turn = 18 * Host.DpiScale;

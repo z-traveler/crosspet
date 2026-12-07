@@ -26,6 +26,10 @@ namespace CrossPet
         public string Client { get; private set; }   // 集合来、还没收编客户端时是 null
         public bool Quota { get; private set; }      // 同一个角色只有一只显示额度
         public string Label { get; private set; }    // 「桌面」「终端」小字（同一个角色站了两只时）
+        public string OriginId { get; private set; }
+        public string OriginName { get; private set; }
+        public string OriginColor { get; private set; }
+        public bool IsPluginManaged => !string.IsNullOrEmpty(OriginId);
         public DirectHost Host { get; }
         WebView2 web;
         readonly Dispatcher ui = Dispatcher.CurrentDispatcher;
@@ -41,6 +45,7 @@ namespace CrossPet
         double pageW, pageH, pageFoot, shownFootPx;
         // 贴边
         string dock;
+        string dockScreen;
         bool dockOut, dockHover, dockTucked;
         DateTime? dockLeaveAt, dockEnterAt;
         DateTime dockedAt = DateTime.MinValue;
@@ -50,6 +55,7 @@ namespace CrossPet
 
         string OriginKey => "origin-" + Key;
         string DockKey => "dock-" + Key;
+        string DockScreenKey => "dockScreen-" + Key;
         public bool IsOpen => !closed && hwnd != IntPtr.Zero;
 
         /// <summary>info：主桌宠页面 companions 列表里的一项 { id, key, character, client, quota, label }（Pet.SyncCompanions 已检查过 id 和角色）。
@@ -64,6 +70,9 @@ namespace CrossPet
             Client = Str(info, "client");
             Quota = info.TryGetValue("quota", out var q) && q is bool qb && qb;
             Label = Str(info, "label") ?? "";
+            OriginId = Str(info, "originId");
+            OriginName = Str(info, "originName");
+            OriginColor = Str(info, "originColor");
             pageW = pet.PageW; pageH = pet.PageH; pageFoot = pet.PageFoot;
 
             // 备着的整个窗口透明、鼠标穿过（网页刚加载、还没藏起来的那一下会漏出光圈，1.3.9-test.12 看到的）
@@ -129,6 +138,7 @@ namespace CrossPet
                     if (parked) { Pet.After(WarmMs, () => Warm = true); return; }
                     UpdatePageHidden();
                     pet.FeedCompanion(this);
+                    Js($"window.CrossPetPluginHost?.boot({pet.PluginBootstrapJson(Id, "index")})");
                     if (leaving) Js("leaveNow()");
                     Arrived();
                 };
@@ -208,6 +218,9 @@ namespace CrossPet
         /// <summary>她的页面发来的消息：鼠标（pointer，见 index.html 的 setPointerBridge）；摸头记给主桌宠页面（友谊记账只在那里做）；道别演完了关窗口</summary>
         void HandleMessage(Dictionary<string, object> m)
         {
+            if (m.TryGetValue("pluginReady", out var pr) && pr is bool prb && prb) { Plugins.PluginManager.NotifyWebReady(Id); return; }
+            if (m.TryGetValue("updateHitRects", out var uh) && uh is bool uhb && uhb) { lastHitRects = null; _ = UpdateHitRects(); return; }
+            if (m.ContainsKey("pluginAction") && Plugins.PluginManager.DispatchWebMessage(Id, m)) return;
             if (m.TryGetValue("pointer", out var pv) && pv is string pointer)
             {
                 pet.CloseNotebook();   // 在她身上按下：小本子先收起
@@ -218,13 +231,15 @@ namespace CrossPet
                 else if (pointer == "menu") ui.BeginInvoke(new Action(ShowMenu));
                 return;
             }
-            if (m.TryGetValue("patted", out var p) && p is bool pb && pb) pet.Js($"notePat({Pet.Q(Character)})");
+            var handled = false;
+            if (m.TryGetValue("patted", out var p) && p is bool pb && pb) { pet.Js($"notePat({Pet.Q(Character)})"); handled = true; }
             // 戳一下、惹她生气：记进小本子（同摸头，只在主桌宠页面记）
-            if (m.TryGetValue("poked", out var pk) && pk is bool pkb && pkb) pet.Js($"notePoke({Pet.Q(Character)})");
-            if (m.TryGetValue("angered", out var an) && an is bool anb && anb) pet.Js($"noteAngry({Pet.Q(Character)})");
-            if (m.TryGetValue("slept", out var sl) && sl is bool slb && slb) pet.Js($"friendEvent({Pet.Q(Character)}, 'sleep')");   // 她睡着了：旁边的朋友小声说一句
+            if (m.TryGetValue("poked", out var pk) && pk is bool pkb && pkb) { pet.Js($"notePoke({Pet.Q(Character)})"); handled = true; }
+            if (m.TryGetValue("angered", out var an) && an is bool anb && anb) { pet.Js($"noteAngry({Pet.Q(Character)})"); handled = true; }
+            if (m.TryGetValue("slept", out var sl) && sl is bool slb && slb) { pet.Js($"friendEvent({Pet.Q(Character)}, 'sleep')"); handled = true; }   // 她睡着了：旁边的朋友小声说一句
             // 不能在这个网页控件自己的消息回调里同步 Dispose 它：排到回调返回之后再关（和 ProcessFailed 一样）
-            if (m.TryGetValue("gone", out var g) && g is bool gb && gb) ui.BeginInvoke(new Action(Close));
+            if (m.TryGetValue("gone", out var g) && g is bool gb && gb) { ui.BeginInvoke(new Action(Close)); handled = true; }
+            if (!handled) Plugins.PluginManager.DispatchWebMessage(Id, m);
         }
 
         /// <summary>列表里同一个 id 的新内容：收编了客户端（key / client 变了）、小字变了、额度归不归她、对调成了别的角色</summary>
@@ -235,10 +250,15 @@ namespace CrossPet
             var newQuota = info.TryGetValue("quota", out var q) && q is bool qb && qb;
             var newLabel = Str(info, "label") ?? "";
             var newCharacter = Str(info, "character") ?? Character;
+            var newOriginId = info.ContainsKey("originId") ? Str(info, "originId") : OriginId;
+            var newOriginName = info.ContainsKey("originName") ? Str(info, "originName") : OriginName;
+            var newOriginColor = info.ContainsKey("originColor") ? Str(info, "originColor") : OriginColor;
+            var originChanged = newOriginId != OriginId || newOriginName != OriginName || newOriginColor != OriginColor;
             var characterChanged = newCharacter != Character;
             var roleChanged = newKey != Key || newClient != Client || newLabel != Label || characterChanged;
             var clientChanged = newClient != Client || characterChanged;
             Character = newCharacter;
+            OriginId = newOriginId; OriginName = newOriginName; OriginColor = newOriginColor;
             var quotaChanged = newQuota != Quota;
             if (newKey != Key)
             {
@@ -249,6 +269,7 @@ namespace CrossPet
             Client = newClient; Quota = newQuota; Label = newLabel;
             if (!ready) return;
             if (roleChanged) Js($"setRole('companion', {RoleInfoJson})");   // 页面按新的 label 改小字
+            if (originChanged) ApplyOriginBadge();
             if (characterChanged) Js($"setCharacter({Pet.Q(Character)}, true)");   // 噗一下换成她。只有和主桌宠对调才会走到这里：她是被换下来的，不是新来的，不说登场招呼
             if (clientChanged) pet.FeedCompanion(this);
             else if (quotaChanged)
@@ -256,6 +277,27 @@ namespace CrossPet
                 if (Quota) foreach (var code in pet.QuotaCodes(Character)) Js(code);
                 else Js($"setQuota({Pet.Q(Character)}, null)");
             }
+        }
+
+        public void SetOriginBadge(string originId, string originName, string originColor)
+        {
+            if (OriginId == originId && OriginName == originName && OriginColor == originColor) return;
+            OriginId = originId;
+            OriginName = originName;
+            OriginColor = originColor;
+            ApplyOriginBadge();
+        }
+
+        public void ApplyOriginBadge()
+        {
+            if (!ready || closed || !IsPluginManaged) return;
+            var badge = Store.Json.Serialize(new Dictionary<string, object>
+            {
+                ["id"] = OriginId ?? "",
+                ["name"] = string.IsNullOrWhiteSpace(OriginName) ? (OriginId ?? "") : OriginName,
+                ["color"] = OriginColor ?? "",
+            });
+            Js($"window.CrossPetPluginHost?.setOriginBadge({badge})");
         }
 
         /// <summary>主桌宠页面让她走：说 bye、冒烟，页面发 gone 后关；页面没回（还没加载完、卡住）3 秒后也关</summary>
@@ -366,7 +408,7 @@ namespace CrossPet
             Add("戳一下", () => Js("handleClick('poke')"));
             Add("我们的小本子", () => pet.OpenNotebook(Character, Host.Bounds, Host.DpiScale, Id));   // 这只的角色的
             // 让她先回去：交给主桌宠页面判（她这个客户端开始新的一轮活之前不再出现），页面再发 companionLeave 让她走
-            Add("让她先回去", () => pet.Js($"sendHome({Pet.Q(Id)})"));
+            if (!IsPluginManaged) Add("让她先回去", () => pet.Js($"sendHome({Pet.Q(Id)})"));
             // 换衣服：这个角色有别的衣服（皮肤）时列出来，原版排第一。衣服按角色记，同一个角色的几只一起换（Pet.Wear）
             if (Store.SkinChoices.TryGetValue(Character, out var skins) && skins.Count > 0)
             {
@@ -383,6 +425,7 @@ namespace CrossPet
                 }
                 menu.Items.Add(outfit);
             }
+            Plugins.PluginManager.BuildMenu(menu, false, Id);
             menu.Items.Add(new Forms.ToolStripSeparator());
             Add("设置…", () => pet.OpenSettingsFromCompanion());
             // 和主桌宠一样：窗口从不拿焦点，菜单收不到「失去焦点」，鼠标在菜单外面按下就自己关
@@ -446,7 +489,7 @@ namespace CrossPet
         static bool MenuCovers(Forms.ToolStripDropDown d, System.Drawing.Point p) =>
             d.Visible && (d.Bounds.Contains(p) || d.Items.OfType<Forms.ToolStripDropDownItem>().Any(i => i.HasDropDownItems && MenuCovers(i.DropDown, p)));
 
-        public void UpdatePageHidden() => Js($"setPageHidden({(pet.Concealed || pet.SessionLocked ? "true" : "false")})");
+        public void UpdatePageHidden() => Js($"setPageHidden({(pet.Concealed || pet.SessionLocked || pet.IsCompactMode ? "true" : "false")})");
 
         /// <summary>重新放到最顶层（主桌宠 Raise 时一起）</summary>
         public void Raise() { if (!closed && !concealedShown && Host.Topmost && hwnd != IntPtr.Zero) Native.BringToTop(hwnd); }
@@ -472,7 +515,7 @@ namespace CrossPet
         public void SyncWithMain()
         {
             if (closed || hwnd == IntPtr.Zero) return;
-            var hidden = pet.Concealed;
+            var hidden = pet.Concealed || pet.IsCompactMode;
             if (hidden != concealedShown)
             {
                 concealedShown = hidden;
@@ -494,23 +537,32 @@ namespace CrossPet
         public void Undock()
         {
             if (dock == null) return;
-            dock = null; dockOut = dockHover = dockTucked = false;
-            Store.Settings.Remove(DockKey); Store.SaveSettings();
+            dock = null; dockScreen = null; dockOut = dockHover = dockTucked = false;
+            Store.Settings.Remove(DockKey); Store.Settings.Remove(DockScreenKey); Store.SaveSettings();
             Js("setTucked(null)");
         }
         void CheckDock()
         {
             if (!Pet.EdgeDockEnabled || hwnd == IntPtr.Zero) return;
             Native.GetWindowRect(hwnd, out var r);
-            var side = Pet.DockSide(r, hwnd, pageW);
-            if (side != null) SetDock(side);
+            var scr = Pet.DockScreenFor(hwnd);
+            var side = Pet.DockSide(r, scr.WorkingArea, scr.Bounds, Array.Empty<System.Drawing.Rectangle>(), pageW);
+            if (side != null) SetDock(side, scr.DeviceName);
         }
-        void SetDock(string side)
+        void SetDock(string side, string screenDevice = null)
         {
             if (closed) return;
             dock = side;
+            dockScreen = !string.IsNullOrEmpty(screenDevice)
+                ? screenDevice
+                : (Store.Settings.TryGetValue(DockScreenKey, out var ds) && ds is string dss && !string.IsNullOrEmpty(dss)
+                    ? dss
+                    : (hwnd != IntPtr.Zero ? Pet.DockScreenFor(hwnd).DeviceName : null));
             dockedAt = DateTime.UtcNow;
-            Store.Settings[DockKey] = side; Store.SaveSettings();
+            Store.Settings[DockKey] = side;
+            if (!string.IsNullOrEmpty(dockScreen)) Store.Settings[DockScreenKey] = dockScreen;
+            else Store.Settings.Remove(DockScreenKey);
+            Store.SaveSettings();
             dockOut = DockBusy();
             ApplyDock();
         }
@@ -529,7 +581,7 @@ namespace CrossPet
             Pet.After(500, () => { lastHitRects = null; _ = UpdateHitRects(); });
             Native.GetWindowRect(hwnd, out var r);
             int w = r.Right - r.Left, h = r.Bottom - r.Top;
-            var wa = Forms.Screen.FromHandle(hwnd).WorkingArea;
+            var wa = Pet.DockWorkArea(hwnd, dockScreen);
             int y = Pet.DockClampY(r.Top, h, wa);
             int edgeX = Pet.DockEdgeX(side, w, wa);
             if (dockOut) { dockTucked = false; Js("setTucked(null)"); Slide(edgeX, y); return; }

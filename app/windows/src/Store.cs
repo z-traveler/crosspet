@@ -102,12 +102,16 @@ namespace CrossPet
             var bridgeCopy = Path.Combine(Data, "crosspet-cursor-bridge.py");
             if (File.Exists(bridge) && File.Exists(bridgeCopy))
                 try { File.Copy(bridge, bridgeCopy, true); } catch (Exception e) { Log("更新 Cursor 桥接脚本失败: " + e.Message); }
-            if (!File.Exists(AppMap)) File.Copy(Path.Combine(Install, "apps.json"), AppMap);
+            var bundledApps = Path.Combine(Install, "apps.json");
+            if (!File.Exists(AppMap))
+            {
+                if (File.Exists(bundledApps)) File.Copy(bundledApps, AppMap);
+            }
             else
             {
                 // 新版本加的程序补进用户的对照表；用户改过、删成空值的不动
                 var mine = ReadJson(AppMap);
-                var bundled = ReadJson(Path.Combine(Install, "apps.json"));
+                var bundled = ReadJson(bundledApps);
                 if (mine != null && bundled != null)
                 {
                     var added = bundled.Keys.Where(k => !mine.Keys.Any(m => string.Equals(m, k, StringComparison.OrdinalIgnoreCase))).ToList();

@@ -51,6 +51,8 @@ namespace CrossPet
 
         public void Quit()
         {
+            UnregisterAllPluginHotKeys();
+            Plugins.PluginManager.DisposeAll();
             foreground?.Dispose();
             tray.Visible = false; tray.Dispose();
             Application.Current.Shutdown();

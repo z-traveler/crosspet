@@ -66,6 +66,7 @@ namespace CrossPet
         {
             Store.SyncResources();
             current = Store.Settings.TryGetValue("character", out var c) && c is string s ? s : "claude";
+            LoadCharacters();
 
             Host = new DirectHost(true) { Topmost = LayerMode != "normal" };
             web = Host.Web;
@@ -76,6 +77,7 @@ namespace CrossPet
                 ResizeHost(Scale);
                 RestorePosition();
                 RegisterHideHotKey();
+                RegisterPluginHotKeys();
             };
             // 拖动 / 单击 / 右键：网页收到鼠标后交给外壳（pointer 消息，见 HandlePointer），外壳照旧处理（和 macOS 版的 DragView 一样）
             // 鼠标只在桌宠本体、气泡、名牌、额度上才接（hitRects），窗口其余地方穿过去，点击直接落到后面的窗口
@@ -86,16 +88,21 @@ namespace CrossPet
             {
                 Store.Log($"系统缩放变了：现在 {Math.Round(Host.DpiScale * 100)}%");
                 lastHitRects = null; dockCut.Clear();
-                ApplyScale(shownScale > 0 ? shownScale : Scale, Anchor.Feet);
-                if (dock != null) ApplyDock();
+                if (IsCompactMode) ApplyCompactLayout();
+                else
+                {
+                    ApplyScale(shownScale > 0 ? shownScale : Scale, Anchor.Feet);
+                    if (dock != null) ApplyDock();
+                }
             }));
             Host.Load += async (_, __) => await InitWeb();
             Host.Show();
+            Plugins.PluginManager.InitializeAll(this);
 
             tray = new Forms.NotifyIcon { Text = "CrossPet", Visible = true };
             try { tray.Icon = new System.Drawing.Icon(Path.Combine(Store.Install, "AppIcon.ico")); } catch { tray.Icon = System.Drawing.SystemIcons.Application; }
             var trayMenu = new Forms.ContextMenuStrip();
-            trayMenu.Opening += (_, e) => { FillMenu(trayMenu, false); e.Cancel = false; };
+            trayMenu.Opening += (_, e) => { FillMenu(trayMenu, false, isTray: true); e.Cancel = false; };
             tray.ContextMenuStrip = trayMenu;
             tray.DoubleClick += (_, __) => Recenter();
 
@@ -111,11 +118,15 @@ namespace CrossPet
                 appSwitch.Stop(); appSwitch.Start();
             });
 
+            var pluginCaps = Plugins.PluginManager.Capabilities;
             Every(TimeSpan.FromMilliseconds(300), Poll);
             Every(TimeSpan.FromSeconds(60), () => { RefreshQuota(); RefreshCodexQuota(CodexWhy.Tick); });
-            Every(TimeSpan.FromSeconds(3), WatchClaudeConfig);
-            Every(TimeSpan.FromSeconds(3), WatchClientQuit);   // 桌面 AI 程序整个关掉了：还在干活的状态当作结束（#60）
-            Every(TimeSpan.FromSeconds(5), () => PushRunning());   // 多桌宠：在跑的 AI 程序（开关关着、没在集合时直接返回）
+            if (!pluginCaps.DisableNativeIntegrations) Every(TimeSpan.FromSeconds(3), WatchClaudeConfig);
+            if (!pluginCaps.DisableLocalPolling)
+            {
+                Every(TimeSpan.FromSeconds(3), WatchClientQuit);   // 桌面 AI 程序整个关掉了：还在干活的状态当作结束（#60）
+                Every(TimeSpan.FromSeconds(5), () => PushRunning());   // 多桌宠：在跑的 AI 程序（开关关着、没在集合时直接返回）
+            }
             // 锁屏时动画全停（看不见还在画，白白耗电）
             SystemEvents.SessionSwitch += (_, e) =>
             {
@@ -129,17 +140,20 @@ namespace CrossPet
                     }));
             };
             // 检查更新：启动后 20 秒、之后每 3 小时，电脑从睡眠中醒来时也查一次（很多人的电脑一直不关机，只是合盖）
-            Every(TimeSpan.FromHours(3), () => _ = CheckForUpdate());
-            Microsoft.Win32.SystemEvents.PowerModeChanged += (_, e) =>
+            if (!pluginCaps.DisableUpstreamUpdate)
             {
-                if (e.Mode != Microsoft.Win32.PowerModes.Resume) return;
-                var wake = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };   // 等网络连上
-                wake.Tick += (__, ___) => { wake.Stop(); _ = CheckForUpdate(); };
-                wake.Start();
-            };
-            var first = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
-            first.Tick += (_, __) => { first.Stop(); _ = CheckForUpdate(); };
-            first.Start();
+                Every(TimeSpan.FromHours(3), () => _ = CheckForUpdate());
+                Microsoft.Win32.SystemEvents.PowerModeChanged += (_, e) =>
+                {
+                    if (e.Mode != Microsoft.Win32.PowerModes.Resume) return;
+                    var wake = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };   // 等网络连上
+                    wake.Tick += (__, ___) => { wake.Stop(); _ = CheckForUpdate(); };
+                    wake.Start();
+                };
+                var first = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+                first.Tick += (_, __) => { first.Stop(); _ = CheckForUpdate(); };
+                first.Start();
+            }
         }
 
         static void Every(TimeSpan t, Action a)
@@ -191,6 +205,11 @@ namespace CrossPet
                     ApplyMainPet();   // 固定了主桌宠：换成她（页面不换，外壳自己换）
                     if (RenderRecovery.Ready()) Js("justRecovered()");   // 渲染出错重启回来：她自己说一声（托盘通知在 Windows 11 上常被收进通知中心）
                     ApplySizes(anchor: Anchor.Corner);   // 解锁过文字大小的：按画布重设窗口，左上角不动（锁着的尺寸不变）
+                    ApplyMainOriginBadge();
+                    ReplayQuotasOnMain();
+                    ReplayMainPluginState();
+                    ReapplyOriginCompanions();
+                    if (IsCompactMode) { Js("window.CrossPetPluginHost?.setDisplayMode('compact')"); ApplyCompactLayout(); }
                     stamps.Clear();
                     Poll();
                     RefreshQuota();
@@ -198,6 +217,7 @@ namespace CrossPet
                     RefreshPlugins(tellPet: true);   // 插件旧了：等她闲下来提醒一句
                     if (CompanionsForwarding) StartForwarding();
                     FollowForeground("startup");
+                    await core.ExecuteScriptAsync($"window.CrossPetPluginHost?.boot({PluginBootstrapJson("main", "index")})");
                 };
                 // 立绘加载失败时网页发消息过来：记进日志（每次启动最多 5 条），反馈里能看出是哪张图、为什么
                 core.WebMessageReceived += (_, a) =>
@@ -205,8 +225,11 @@ namespace CrossPet
                     try
                     {
                         if (!(Store.Json.DeserializeObject(a.WebMessageAsJson) is Dictionary<string, object> m)) return;
+                        if (m.TryGetValue("pluginReady", out var pr) && pr is bool prb && prb) { Plugins.PluginManager.NotifyWebReady("main"); return; }
+                        if (m.TryGetValue("updateHitRects", out var uh) && uh is bool uhb && uhb) { lastHitRects = null; _ = UpdateHitRects(); return; }
+                        if (m.ContainsKey("pluginAction") && Plugins.PluginManager.DispatchWebMessage("main", m)) return;
                         if (HandlePointer(m)) return;
-                        HandleCompanionMessage(m);   // 多桌宠：companions / companionLeave / companionCall / eggAllowed / friendship
+                        if (HandleCompanionMessage(m)) return;   // 多桌宠：companions / companionLeave / companionCall / eggAllowed / friendship
                         // 「新功能」卡片点了「去看看」：打开设置停在「新功能」页
                         if (m.TryGetValue("openSettings", out var tab) && tab is string t) { if (t == "character") OpenCharacterWindow(); else OpenSettings(t); return; }
                         // 按时段换衣服（网页层判断好了时段）：只换这个角色已有的衣服，不切换当前角色（和 macOS 的 handlePet 一致）
@@ -214,9 +237,12 @@ namespace CrossPet
                             && w.TryGetValue("skin", out var ws) && ws is string wskin && Characters().Any(c => c.id == wid)
                             && (wskin == "" || (Store.SkinChoices.TryGetValue(wid, out var wl) && wl.Any(x => x.id == wskin))))
                         { Wear(wid, wskin); return; }
-                        if (imageErrors >= 5 || !m.TryGetValue("imageError", out var src)) return;
-                        imageErrors++;
-                        Store.Log($"立绘加载失败: {src}");
+                        if (m.TryGetValue("imageError", out var src))
+                        {
+                            if (imageErrors < 5) { imageErrors++; Store.Log($"立绘加载失败: {src}"); }
+                            return;
+                        }
+                        Plugins.PluginManager.DispatchWebMessage("main", m);
                     }
                     catch { }
                 };
@@ -264,8 +290,17 @@ namespace CrossPet
         public static void Map(CoreWebView2 core)
         {
             core.SetVirtualHostNameToFolderMapping(Store.AppHost, Path.Combine(Store.Install, "web"), CoreWebView2HostResourceAccessKind.Allow);
+            var pluginsDir = Path.Combine(Store.Install, "plugins");
+            if (Directory.Exists(pluginsDir))
+                core.SetVirtualHostNameToFolderMapping(Plugins.PluginManager.PluginHost, pluginsDir, CoreWebView2HostResourceAccessKind.Allow);
             SpriteResources.Attach(core);
-            core.NavigationStarting += (_, a) => { if (!a.Uri.StartsWith($"https://{Store.AppHost}/")) a.Cancel = true; };
+            core.NavigationStarting += (_, a) =>
+            {
+                var uri = a.Uri ?? "";
+                if (uri.StartsWith($"https://{Store.AppHost}/", StringComparison.OrdinalIgnoreCase)) return;
+                if (!a.IsUserInitiated && uri.StartsWith($"https://{Plugins.PluginManager.PluginHost}/", StringComparison.OrdinalIgnoreCase)) return;
+                a.Cancel = true;
+            };
             core.NewWindowRequested += (_, a) => a.Handled = true;
         }
 

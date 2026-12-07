@@ -74,7 +74,7 @@ namespace CrossPet
         /// <summary>隔 0.5 秒量两次网页实际排出来的大小，两次一样又和应有的画布对不上，记一行日志</summary>
         async Task CheckZoom()
         {
-            if (!ready || web?.CoreWebView2 == null || shownZoom <= 0) return;
+            if (!ready || IsCompactMode || web?.CoreWebView2 == null || shownZoom <= 0) return;
             try
             {
                 var first = await PageSize();
@@ -115,6 +115,7 @@ namespace CrossPet
         /// <summary>改大小：窗口 = 画布 × 人物大小，网页按人物大小缩放；放在哪见 Anchor</summary>
         void ApplyScale(double scale, Anchor anchor = Anchor.Bottom)
         {
+            if (IsCompactMode) return;
             Native.GetWindowRect(hwnd, out var old);
             ResizeHost(scale);
             shownZoom = scale;
@@ -133,6 +134,7 @@ namespace CrossPet
         /// target：人物大小要动画到哪（底边不动）；null = 文字变了（Feet）或网页刚加载完（Corner），按现在的人物大小重设一次</summary>
         async void ApplySizes(double? target = null, Anchor anchor = Anchor.Feet)
         {
+            if (IsCompactMode) return;
             if (ready && web?.CoreWebView2 != null)   // 网页还没加载完：先按旧画布，加载完（NavigationCompleted）会再调一次
             {
                 try

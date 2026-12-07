@@ -12,10 +12,14 @@ namespace CrossPet
     static class InstallCheck
     {
         public static readonly string[] Required = { "characters", "web", "integrations", "tools", "python" };
+        public static readonly string[] CoreRequired = { "characters", "web" };
 
         /// <summary>安装目录里缺了哪些必需的文件夹（按 Required 的顺序）</summary>
-        public static List<string> Missing(string installDir) =>
-            Required.Where(d => !Directory.Exists(Path.Combine(installDir, d))).ToList();
+        public static List<string> Missing(string installDir) => Missing(installDir, false);
+
+        /// <summary>当插件禁用了原生接入时，仅要求核心目录（characters、web）存在</summary>
+        public static List<string> Missing(string installDir, bool disableNativeIntegrations) =>
+            (disableNativeIntegrations ? CoreRequired : Required).Where(d => !Directory.Exists(Path.Combine(installDir, d))).ToList();
 
         /// <summary>一键更新下载过的安装包（%TEMP%\CrossPet-update\&lt;版本&gt;\CrossPet）里，版本最新、本身完整、带 install.ps1 的那个；没有返回 null</summary>
         public static string RepairPackage(string updateRoot)

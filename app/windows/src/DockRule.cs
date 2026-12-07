@@ -15,5 +15,15 @@ namespace CrossPet
             if (reactTo is string s) return s == "*" || s == id;
             return reactTo is IEnumerable list && list.OfType<string>().Contains(id);
         }
+
+        /// <summary>松手时贴不贴边、贴当前显示器的哪一边（null = 不贴）。按人物那块的宽算：画布因为文字变宽时不该更容易贴边</summary>
+        public static string EdgeSide(int winLeft, int winWidth, int waLeft, int waRight, double baseWidth, double pageW)
+        {
+            int mid = winLeft + winWidth / 2;
+            double reach = winWidth * (baseWidth / pageW) * 0.3;
+            if (mid - waLeft < reach) return "left";
+            if (waRight - mid < reach) return "right";
+            return null;
+        }
     }
 }

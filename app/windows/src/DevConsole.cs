@@ -109,11 +109,19 @@ namespace CrossPet
                 web.CoreWebView2.WebMessageReceived += (_, e) =>
                 {
                     if (Store.Json.DeserializeObject(e.WebMessageAsJson) is Dictionary<string, object> msg)
+                    {
+                        if (page == "settings.html")
+                        {
+                            if (msg.TryGetValue("pluginReady", out var pr) && pr is bool prb && prb) { Plugins.PluginManager.NotifyWebReady("settings"); return; }
+                            if (msg.ContainsKey("pluginAction") && Plugins.PluginManager.DispatchWebMessage("settings", msg)) return;
+                        }
                         try { pet.HandleSettings(msg); } catch (Exception ex) { Store.Log("设置出错: " + ex); }
+                    }
                 };
                 web.CoreWebView2.NavigationCompleted += (_, __) =>
                 {
                     loaded = true;
+                    if (page == "settings.html") Js($"window.CrossPetPluginHost?.boot({pet.PluginBootstrapJson("settings", "settings")})");
                     if (pendingTab != null) { var t = pendingTab; pendingTab = null; ShowTab(t); }
                 };
                 web.CoreWebView2.Navigate(Store.PageUrl(page));
@@ -130,6 +138,11 @@ namespace CrossPet
 
         public void Show() { window.Show(); window.Activate(); }
         public Size Size => new Size(window.ActualWidth, window.ActualHeight);
+        public void Js(string code)
+        {
+            if (!loaded || string.IsNullOrEmpty(code)) return;
+            try { web.CoreWebView2?.ExecuteScriptAsync(code); } catch { }
+        }
         public void Push()
         {
             try { web.CoreWebView2?.ExecuteScriptAsync($"setState({Store.Json.Serialize(pet.SettingsState())})"); } catch { }

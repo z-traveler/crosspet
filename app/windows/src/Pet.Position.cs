@@ -41,6 +41,7 @@ namespace CrossPet
         }
         void SavePosition()
         {
+            if (IsCompactMode) return;
             Native.GetWindowRect(hwnd, out var r);
             Store.Settings["position"] = new Dictionary<string, object> { ["x"] = r.Left, ["y"] = r.Top };
             Store.SaveSettings();

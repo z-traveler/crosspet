@@ -24,8 +24,9 @@ namespace CrossPet
         // ---------------- 贴边 ----------------
         // 拖到屏幕左 / 右边缘松手：她缩到屏幕外，只露半个身子扒着边缘（额度、名牌、气泡都藏起来）。
         // AI 干活时（或在等你回答）自己跑出来，干完过约 10 秒缩回去；鼠标移到露出来的那截上她会探出来一点。
-        // 拖离边缘就不贴了。另一块屏幕接在这边时不算边缘。坐标都是物理像素
+        // 拖离边缘就不贴了。支持多显示器各自工作区左右边缘；坐标都是物理像素
         string dock;                 // "left" / "right"
+        string dockScreen;           // 贴边时所属显示器的 DeviceName，防止缩入内侧边界后跳屏
         bool dockOut, dockHover, dockTucked;   // dockTucked：现在是缩着的样子（之后换探出来不用先挪窗口）
         DateTime? dockLeaveAt, dockEnterAt;
         DateTime dockedAt = DateTime.MinValue;   // 刚拖到边上：之前就在进行的工作不算，先缩进去给个反应，AI 有新动作再跑出来
@@ -73,37 +74,47 @@ namespace CrossPet
         void Undock()
         {
             if (dock == null) return;
-            dock = null; dockOut = dockHover = dockTucked = false;
-            Store.Settings.Remove("dock"); Store.SaveSettings();
+            dock = null; dockScreen = null; dockOut = dockHover = dockTucked = false;
+            Store.Settings.Remove("dock"); Store.Settings.Remove("dockScreen"); Store.SaveSettings();
             Js("setTucked(null)");
         }
         void CheckDock()
         {
-            if (!EdgeDockEnabled || hwnd == IntPtr.Zero) return;
+            if (IsCompactMode || !EdgeDockEnabled || hwnd == IntPtr.Zero) return;
             Native.GetWindowRect(hwnd, out var r);
-            var side = DockSide(r, hwnd, pageW);
-            if (side != null) SetDock(side);
+            var scr = DockScreenFor(hwnd);
+            var side = DockRule.EdgeSide(r.Left, r.Right - r.Left, scr.WorkingArea.Left, scr.WorkingArea.Right, BaseWidth, pageW);
+            if (side != null) SetDock(side, scr.DeviceName);
+        }
+
+        internal static Forms.Screen DockScreenFor(IntPtr window)
+        {
+            if (Native.GetWindowRect(window, out var r))
+                return Forms.Screen.FromPoint(new System.Drawing.Point((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2));
+            return Forms.Screen.FromHandle(window);
+        }
+
+        internal static System.Drawing.Rectangle DockWorkArea(IntPtr window, string screenDevice)
+        {
+            if (!string.IsNullOrEmpty(screenDevice))
+            {
+                var match = Forms.Screen.AllScreens.FirstOrDefault(s => string.Equals(s.DeviceName, screenDevice, StringComparison.OrdinalIgnoreCase));
+                if (match != null) return match.WorkingArea;
+            }
+            return DockScreenFor(window).WorkingArea;
         }
 
         // ---- 贴边的计算（纯函数）：主桌宠和多桌宠的额外那几只（Companion.cs）共用，和 macOS 的 App+Dock.swift 一一对应 ----
 
-        /// <summary>松手时贴不贴边、贴哪边（null = 不贴）。r：窗口（物理像素）；按人物那块的宽算：画布因为文字变宽时不该更容易贴边；
-        /// 另一块屏幕接在这边时不算边缘</summary>
-        internal static string DockSide(Native.RECT r, System.Drawing.Rectangle wa, System.Drawing.Rectangle screen, IEnumerable<System.Drawing.Rectangle> otherScreens, double pageW)
-        {
-            int w = r.Right - r.Left, mid = r.Left + w / 2;
-            double reach = w * (BaseWidth / pageW) * 0.3;
-            bool Neighbor(bool left) => otherScreens.Any(o => o.Top < r.Bottom && o.Bottom > r.Top &&
-                (left ? Math.Abs(o.Right - screen.Left) < 2 : Math.Abs(o.Left - screen.Right) < 2));
-            if (mid - wa.Left < reach && !Neighbor(true)) return "left";
-            if (wa.Right - mid < reach && !Neighbor(false)) return "right";
-            return null;
-        }
-        /// <summary>窗口所在屏幕上贴不贴边（取屏幕信息的那一层）</summary>
+        /// <summary>松手时贴不贴边、贴当前显示器的哪边（null = 不贴）。r：窗口（物理像素）；按人物那块的宽算：画布因为文字变宽时不该更容易贴边</summary>
+        internal static string DockSide(Native.RECT r, System.Drawing.Rectangle wa, System.Drawing.Rectangle screen, IEnumerable<System.Drawing.Rectangle> otherScreens, double pageW) =>
+            DockRule.EdgeSide(r.Left, r.Right - r.Left, wa.Left, wa.Right, BaseWidth, pageW);
+
+        /// <summary>窗口所在屏幕上贴不贴边（按窗口中心点确定显示器）</summary>
         internal static string DockSide(Native.RECT r, IntPtr window, double pageW)
         {
-            var scr = Forms.Screen.FromHandle(window);
-            return DockSide(r, scr.WorkingArea, scr.Bounds, Forms.Screen.AllScreens.Where(o => !o.Equals(scr)).Select(o => o.Bounds), pageW);
+            var scr = DockScreenFor(window);
+            return DockSide(r, scr.WorkingArea, scr.Bounds, Array.Empty<System.Drawing.Rectangle>(), pageW);
         }
         /// <summary>贴着边时 AI 在干活 / 等你回答 / 刚干完（10 秒内）：跑出来。since 之前的状态不算（刚拖到边上先缩进去给个反应）</summary>
         internal static bool DockBusy(IEnumerable<(string pose, DateTime at)> poses, DateTime since, DateTime now) => poses.Any(p =>
@@ -125,11 +136,20 @@ namespace CrossPet
         /// <summary>缩进去时窗口的左边：切口（网页像素 × zoom）对齐屏幕边缘</summary>
         internal static int TuckX(string side, double cut, double zoom, System.Drawing.Rectangle wa) =>
             side == "left" ? wa.Left - (int)(cut * zoom) : wa.Right - (int)(cut * zoom);
-        void SetDock(string side)
+        void SetDock(string side, string screenDevice = null)
         {
+            if (IsCompactMode) return;
             dock = side;
+            dockScreen = !string.IsNullOrEmpty(screenDevice)
+                ? screenDevice
+                : (Store.Settings.TryGetValue("dockScreen", out var ds) && ds is string dss && !string.IsNullOrEmpty(dss)
+                    ? dss
+                    : (hwnd != IntPtr.Zero ? DockScreenFor(hwnd).DeviceName : null));
             dockedAt = DateTime.UtcNow;
-            Store.Settings["dock"] = side; Store.SaveSettings();
+            Store.Settings["dock"] = side;
+            if (!string.IsNullOrEmpty(dockScreen)) Store.Settings["dockScreen"] = dockScreen;
+            else Store.Settings.Remove("dockScreen");
+            Store.SaveSettings();
             dockOut = DockBusy();
             ApplyDock();
         }
@@ -137,7 +157,7 @@ namespace CrossPet
         bool DockBusy() => DockBusy(lastPose.Where(kv => DockRule.Counts(kv.Key, current, CompanionsForwarding, ReactTo(current))).Select(kv => kv.Value), dockedAt, DateTime.UtcNow);
         void UpdateDock()
         {
-            if (dock == null) return;
+            if (IsCompactMode || dock == null) return;
             var busy = DockBusy();
             if (busy != dockOut) { dockOut = busy; dockHover = false; ApplyDock(); }
         }
@@ -149,7 +169,7 @@ namespace CrossPet
             After(500, () => { lastHitRects = null; _ = UpdateHitRects(); });   // 新图换好后再量一次
             Native.GetWindowRect(hwnd, out var r);
             int w = r.Right - r.Left, h = r.Bottom - r.Top;
-            var wa = Forms.Screen.FromHandle(hwnd).WorkingArea;
+            var wa = DockWorkArea(hwnd, dockScreen);
             int y = DockClampY(r.Top, h, wa);
             int edgeX = DockEdgeX(side, w, wa);
             if (dockOut) { dockTucked = false; Js("setTucked(null)"); Slide(edgeX, y); return; }

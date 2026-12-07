@@ -71,56 +71,60 @@ namespace CrossPet
             var shell = Native.ForegroundIsShell();
             if (shell != frontIsShell) { frontIsShell = shell; ApplyLayer(); }
             KeepTopmost();   // 真实置顶位被清掉了的补回来（1.4.1 用户反馈：总有一只浮不上来）
-            // 多模型宿主（DeepSeek Harness、WorkBuddy、ZCode，以及接了别家接口的 Claude Code、Codex）里换了模型：
-            // 它正在前台的话马上换成那个模型的角色
-            if (HostRoutesChanged()) FollowForeground("host");
-            var latestActive = (id: (string)null, ts: 0.0);
-            // current：多模型宿主（WorkBuddy）里没有对应角色的模型，由当前角色来演；它只有状态，没有额度
-            foreach (var id in Characters().Select(c => c.id).Concat(new[] { "current" }))
-                foreach (var kind in new[] { "state", "quota", "sessions" })   // sessions：好几个对话同时干活时各自的状态
-                {
-                    if (id == "current" && kind == "quota") continue;
-                    if (id == "deepseek" && kind == "quota" && !DsQuotaEnabled) continue;
-                    var file = Path.Combine(Store.State, $"{id}-{kind}.json");
-                    FileInfo fi;
-                    try { fi = new FileInfo(file); if (!fi.Exists || fi.Length > 1_000_000) continue; } catch { continue; }
-                    var stamp = fi.LastWriteTimeUtc.Ticks + ":" + fi.Length;
-                    var key = id + "-" + kind;
-                    if (stamps.TryGetValue(key, out var old) && old == stamp) continue;
-                    if (kind == "state" && (DateTime.UtcNow - fi.LastWriteTimeUtc).TotalMinutes > 10) { stamps[key] = stamp; NotePet(id, null, "skipped", "stale"); continue; }  // 只认 10 分钟内的
-                    var value = Store.ReadJson(file);
-                    if (value == null) continue;   // 可能正被另一边写一半，下次再读
-                    stamps[key] = stamp;
-                    var json = Store.Json.Serialize(value);
-                    if (kind == "sessions")
+            if (!Plugins.PluginManager.Capabilities.DisableLocalPolling)
+            {
+                // 多模型宿主（DeepSeek Harness、WorkBuddy、ZCode，以及接了别家接口的 Claude Code、Codex）里换了模型：
+                // 它正在前台的话马上换成那个模型的角色
+                if (HostRoutesChanged()) FollowForeground("host");
+                var latestActive = (id: (string)null, ts: 0.0);
+                // current：多模型宿主（WorkBuddy）里没有对应角色的模型，由当前角色来演；它只有状态，没有额度
+                foreach (var id in Characters().Select(c => c.id).Concat(new[] { "current" }))
+                    foreach (var kind in new[] { "state", "quota", "sessions" })   // sessions：好几个对话同时干活时各自的状态
                     {
-                        if (!Paused) Js($"setSessions({Q(id)}, {json})");
-                        NoteSessions(id, json);   // 多桌宠：额外那只拿她客户端的那份
-                        continue;
-                    }
-                    dev?.Js($"logEvent({Q(id)}, {Q(kind)}, {json}, {(Paused ? "true" : "false")})");
-                    if (Paused) { if (kind == "state") NotePet(id, value, "skipped", "paused"); continue; }
-                    if (kind == "state")
-                    {
-                        NotePet(id, value, "played");   // 交给网页了；网页自己的判断（不是当前角色、正在演彩蛋……）在 diagnoseDisplay 里
-                        // 在终端里用 AI 时没有对应的前台程序：跟着最新一条工作事件换角色
-                        var pose = value.TryGetValue("pose", out var p) ? p as string : null;
-                        var ts = value.TryGetValue("ts", out var t) ? Convert.ToDouble(t) : 0;
-                        lastPose[id] = (pose ?? "", DateTime.UtcNow);
-                        if (id != "current" && pose != "idle" && pose != "sleeping" && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - ts < 30 && ts > latestActive.ts) latestActive = (id, ts);
-                        Js($"applyCharState({Q(id)}, {json})");
-                        if (id != "current") NoteCharState(id, json, pose, fi.LastWriteTimeUtc);   // 多桌宠：旧钩子没有按客户端的状态时给额外那只
-                        // Codex 回完一轮：额度记录刚写进会话，马上读一次（不然要等每分钟一次的定时刷新）
-                        if (id == "gpt")
+                        if (id == "current" && kind == "quota") continue;
+                        if (kind == "quota" && Plugins.PluginManager.Capabilities.DisableLocalQuota) continue;
+                        if (id == "deepseek" && kind == "quota" && !DsQuotaEnabled) continue;
+                        var file = Path.Combine(Store.State, $"{id}-{kind}.json");
+                        FileInfo fi;
+                        try { fi = new FileInfo(file); if (!fi.Exists || fi.Length > 1_000_000) continue; } catch { continue; }
+                        var stamp = fi.LastWriteTimeUtc.Ticks + ":" + fi.Length;
+                        var key = id + "-" + kind;
+                        if (stamps.TryGetValue(key, out var old) && old == stamp) continue;
+                        if (kind == "state" && (DateTime.UtcNow - fi.LastWriteTimeUtc).TotalMinutes > 10) { stamps[key] = stamp; NotePet(id, null, "skipped", "stale"); continue; }  // 只认 10 分钟内的
+                        var value = Store.ReadJson(file);
+                        if (value == null) continue;   // 可能正被另一边写一半，下次再读
+                        stamps[key] = stamp;
+                        var json = Store.Json.Serialize(value);
+                        if (kind == "sessions")
                         {
-                            if (value.TryGetValue("event", out var ev) && ev as string == "Stop") { codexBusyAt = null; After(1500, () => RefreshCodexQuota(CodexWhy.TurnEnd)); }
-                            else codexBusyAt = DateTime.UtcNow;   // 在干活：定时查额度改成 1 分钟一次（CodexTickDue）
+                            if (!Paused) Js($"setSessions({Q(id)}, {json})");
+                            NoteSessions(id, json);   // 多桌宠：额外那只拿她客户端的那份
+                            continue;
                         }
+                        dev?.Js($"logEvent({Q(id)}, {Q(kind)}, {json}, {(Paused ? "true" : "false")})");
+                        if (Paused) { if (kind == "state") NotePet(id, value, "skipped", "paused"); continue; }
+                        if (kind == "state")
+                        {
+                            NotePet(id, value, "played");   // 交给网页了；网页自己的判断（不是当前角色、正在演彩蛋……）在 diagnoseDisplay 里
+                            // 在终端里用 AI 时没有对应的前台程序：跟着最新一条工作事件换角色
+                            var pose = value.TryGetValue("pose", out var p) ? p as string : null;
+                            var ts = value.TryGetValue("ts", out var t) ? Convert.ToDouble(t) : 0;
+                            lastPose[id] = (pose ?? "", DateTime.UtcNow);
+                            if (id != "current" && pose != "idle" && pose != "sleeping" && DateTimeOffset.UtcNow.ToUnixTimeSeconds() - ts < 30 && ts > latestActive.ts) latestActive = (id, ts);
+                            Js($"applyCharState({Q(id)}, {json})");
+                            if (id != "current") NoteCharState(id, json, pose, fi.LastWriteTimeUtc);   // 多桌宠：旧钩子没有按客户端的状态时给额外那只
+                            // Codex 回完一轮：额度记录刚写进会话，马上读一次（不然要等每分钟一次的定时刷新）
+                            if (id == "gpt")
+                            {
+                                if (value.TryGetValue("event", out var ev) && ev as string == "Stop") { codexBusyAt = null; After(1500, () => RefreshCodexQuota(CodexWhy.TurnEnd)); }
+                                else codexBusyAt = DateTime.UtcNow;   // 在干活：定时查额度改成 1 分钟一次（CodexTickDue）
+                            }
+                        }
+                        else QuotaJS(id, $"setQuota({Q(id)}, {json})");   // 额外那只是这个角色、显示额度：也拿一份
                     }
-                    else QuotaJS(id, $"setQuota({Q(id)}, {json})");   // 额外那只是这个角色、显示额度：也拿一份
-                }
-            if (latestActive.id != null) _ = FollowEvent(latestActive.id);
-            PollClientStates();   // 多桌宠：按客户端的状态（开关关着、没在集合时直接返回，不读 @ 文件）
+                if (latestActive.id != null) _ = FollowEvent(latestActive.id);
+                PollClientStates();   // 多桌宠：按客户端的状态（开关关着、没在集合时直接返回，不读 @ 文件）
+            }
             ApplyLayer();
             UpdateDock();
             foreach (var c in companions.Values) c.UpdateDock();

@@ -30,6 +30,42 @@ namespace CrossPet
         static string HideHotkey => Store.Settings.TryGetValue("hideHotkey", out var v) && v is string s ? s : "p";
         static string HotkeyLabel => HotkeyChoices.FirstOrDefault(h => h.id == HideHotkey).label;
         bool userHidden, hotkeyFailed;
+        readonly Dictionary<int, (uint mods, uint vk, Action cb)> pluginHotKeys = new Dictionary<int, (uint, uint, Action)>();
+
+        internal bool RegisterPluginHotKey(int id, uint modifiers, uint vk, Action callback)
+        {
+            if (id == HotKeyId) { Store.Log("插件快捷键 ID 不能与内置隐藏快捷键冲突"); return false; }
+            pluginHotKeys[id] = (modifiers, vk, callback);
+            if (hwnd == IntPtr.Zero) return true;
+            UnregisterHotKey(hwnd, id);
+            var ok = RegisterHotKey(hwnd, id, modifiers, vk);
+            if (!ok) Store.Log($"插件快捷键注册失败（id={id}，vk=0x{vk:X}）");
+            return ok;
+        }
+
+        internal void UnregisterPluginHotKey(int id)
+        {
+            pluginHotKeys.Remove(id);
+            if (hwnd != IntPtr.Zero) UnregisterHotKey(hwnd, id);
+        }
+
+        internal void RegisterPluginHotKeys()
+        {
+            if (hwnd == IntPtr.Zero) return;
+            foreach (var kv in pluginHotKeys.ToList())
+            {
+                UnregisterHotKey(hwnd, kv.Key);
+                if (!RegisterHotKey(hwnd, kv.Key, kv.Value.mods, kv.Value.vk))
+                    Store.Log($"插件快捷键注册失败（id={kv.Key}，vk=0x{kv.Value.vk:X}）");
+            }
+        }
+
+        internal void UnregisterAllPluginHotKeys()
+        {
+            if (hwnd != IntPtr.Zero)
+                foreach (var id in pluginHotKeys.Keys.ToList()) UnregisterHotKey(hwnd, id);
+            pluginHotKeys.Clear();
+        }
         void RegisterHideHotKey()
         {
             if (hwnd == IntPtr.Zero) return;
@@ -42,9 +78,15 @@ namespace CrossPet
         }
         bool HotKeyHook(int msg, IntPtr wParam)
         {
-            if (msg != 0x0312 || wParam.ToInt32() != HotKeyId) return false;   // WM_HOTKEY
-            ToggleHidden();
-            return true;
+            if (msg != 0x0312) return false;   // WM_HOTKEY
+            var id = wParam.ToInt32();
+            if (id == HotKeyId) { ToggleHidden(); return true; }
+            if (pluginHotKeys.TryGetValue(id, out var hk))
+            {
+                try { hk.cb?.Invoke(); } catch (Exception e) { Store.Log("插件快捷键出错: " + e); }
+                return true;
+            }
+            return false;
         }
         /// <summary>快捷键、菜单「暂时隐藏 / 取消隐藏」：只要她现在藏着（不管是你藏的还是因为全屏自动藏的）就叫出来，不然藏起来。
         /// 以前只看是不是你藏的：截图、全屏时她已经自动藏着，这时按快捷键想叫她，反而记成「你要藏」，
@@ -61,6 +103,14 @@ namespace CrossPet
 
         public void Recenter()
         {
+            if (IsCompactMode)
+            {
+                ApplyCompactLayout();
+                if (userHidden) SetUserHidden(false);
+                fullscreenOverride = true; hiddenForFullscreen = false;
+                SetConcealed(false);
+                return;
+            }
             Undock();
             Store.Settings.Remove("position"); Store.SaveSettings();
             RestorePosition();

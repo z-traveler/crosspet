@@ -27,7 +27,7 @@ namespace CrossPet
         /// 找得到下载好的完整安装包就问要不要用它修复，找不到就指去发布页重新下载</summary>
         static bool InstallComplete()
         {
-            var missing = InstallCheck.Missing(Store.Install);
+            var missing = InstallCheck.Missing(Store.Install, Plugins.PluginManager.Capabilities.DisableNativeIntegrations);
             if (missing.Count == 0) return true;
             Store.Log("安装不完整，缺少：" + string.Join("、", missing));
             var pkg = InstallCheck.RepairPackage(Path.Combine(Path.GetTempPath(), "CrossPet-update"));
@@ -102,6 +102,7 @@ namespace CrossPet
                 try { Directory.CreateDirectory(Store.State); File.WriteAllText(Path.Combine(Store.State, "pet.pid"), Process.GetCurrentProcess().Id.ToString()); } catch { }   // DSH 插件看它判断桌宠在不在跑
                 AppDomain.CurrentDomain.UnhandledException += (_, e) => Store.Log("崩溃: " + e.ExceptionObject);
                 Store.Log($"启动 {Store.Version}，{Environment.OSVersion}，64 位进程 = {Environment.Is64BitProcess}");
+                Plugins.PluginManager.LoadFrom(Store.Install);
                 if (!InstallComplete()) return;
                 System.Windows.Forms.Application.EnableVisualStyles();
 

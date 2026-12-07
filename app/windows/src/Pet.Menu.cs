@@ -22,7 +22,7 @@ namespace CrossPet
     sealed partial class Pet
     {
         // ---------------- 菜单 ----------------
-        void FillMenu(Forms.ContextMenuStrip menu, bool developer)
+        void FillMenu(Forms.ContextMenuStrip menu, bool developer, bool isTray = false)
         {
             menu.Items.Clear();
             Forms.ToolStripMenuItem Item(string text, Action click, bool? check = null)
@@ -113,6 +113,7 @@ namespace CrossPet
             var hiddenNow = concealed;   // 按打开菜单这一刻算：点托盘会让全屏程序退到后面，点下去时她可能已经自己出来了
             var hideTitle = hiddenNow ? "取消隐藏" : "暂时隐藏";
             menu.Items.Add(Item(HotkeyLabel != null ? $"{hideTitle}（{HotkeyLabel}）" : hideTitle, () => SetUserHidden(!hiddenNow)));
+            Plugins.PluginManager.BuildMenu(menu, isTray, "main");
             Sep();
             menu.Items.Add(Item("退出 CrossPet", UserQuit));
         }
