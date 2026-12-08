@@ -62,6 +62,7 @@ namespace CrossPet.Plugins
         void UnregisterHotKey(int id);
         void EvalJs(string windowId, string js);
         void SetDockHold(string windowId, bool hold);
+        bool TryGetWindowBounds(string windowId, out Rectangle bounds, out double dpiScale);
         void Log(string message);
     }
 
@@ -692,6 +693,47 @@ namespace CrossPet
                 if (companions.TryGetValue(windowId, out var comp) || companions.TryGetValue("origin:" + windowId, out comp))
                     comp.SetPluginDockHold(hold);
             });
+        }
+
+        public bool TryGetWindowBounds(string windowId, out Rectangle bounds, out double dpiScale)
+        {
+            Rectangle resultBounds = Rectangle.Empty;
+            double resultDpi = 1.0;
+
+            bool ReadOnUi()
+            {
+                DirectHost target = null;
+                if (string.IsNullOrEmpty(windowId) || windowId == "main")
+                {
+                    target = Host;
+                }
+                else if (companions.TryGetValue(windowId, out var comp) || companions.TryGetValue("origin:" + windowId, out comp))
+                {
+                    target = comp.Host;
+                }
+
+                if (target == null || target.IsDisposed || !target.IsHandleCreated) return false;
+                if (!Native.GetWindowRect(target.Handle, out var r)) return false;
+                var w = r.Right - r.Left;
+                var h = r.Bottom - r.Top;
+                if (w <= 0 || h <= 0) return false;
+                resultBounds = new Rectangle(r.Left, r.Top, w, h);
+                resultDpi = target.DpiScale > 0 ? target.DpiScale : 1.0;
+                return true;
+            }
+
+            bool ok = false;
+            try
+            {
+                ok = ui.CheckAccess() ? ReadOnUi() : ui.Invoke(ReadOnUi);
+            }
+            catch
+            {
+                ok = false;
+            }
+            bounds = ok ? resultBounds : Rectangle.Empty;
+            dpiScale = ok ? resultDpi : 1.0;
+            return ok;
         }
 
         string ResolveCharacterOrCurrent(string characterId)
