@@ -27,7 +27,7 @@ namespace CrossPet
         // 拖离边缘就不贴了。支持多显示器各自工作区左右边缘；坐标都是物理像素
         string dock;                 // "left" / "right"
         string dockScreen;           // 贴边时所属显示器的 DeviceName，防止缩入内侧边界后跳屏
-        bool dockOut, dockHover, dockTucked;   // dockTucked：现在是缩着的样子（之后换探出来不用先挪窗口）
+        bool dockOut, dockHover, dockTucked, dragging, pluginDockHold;   // dockTucked：现在是缩着的样子（之后换探出来不用先挪窗口）
         DateTime? dockLeaveAt, dockEnterAt;
         DateTime dockedAt = DateTime.MinValue;   // 刚拖到边上：之前就在进行的工作不算，先缩进去给个反应，AI 有新动作再跑出来
         readonly Dictionary<string, double> dockCut = new Dictionary<string, double>();   // 切口位置（网页像素），按 边 + 角色 记
@@ -153,8 +153,13 @@ namespace CrossPet
             dockOut = DockBusy();
             ApplyDock();
         }
+        internal void SetPluginDockHold(bool hold)
+        {
+            pluginDockHold = hold;
+            UpdateDock();
+        }
         /// <summary>AI 在干活 / 等你回答 / 刚干完（10 秒内）：跑出来</summary>
-        bool DockBusy() => DockBusy(lastPose.Where(kv => DockRule.Counts(kv.Key, current, CompanionsForwarding, ReactTo(current))).Select(kv => kv.Value), dockedAt, DateTime.UtcNow);
+        bool DockBusy() => pluginDockHold || DockBusy(lastPose.Where(kv => DockRule.Counts(kv.Key, current, CompanionsForwarding, ReactTo(current))).Select(kv => kv.Value), dockedAt, DateTime.UtcNow);
         void UpdateDock()
         {
             if (IsCompactMode || dock == null) return;
@@ -219,7 +224,7 @@ namespace CrossPet
         /// <summary>缩着时鼠标在露出来的那截上停 0.15 秒：探出来；移开 0.3 秒后缩回去</summary>
         void UpdateDockHover()
         {
-            if (dock == null || dockOut || hwnd == IntPtr.Zero) return;
+            if (dock == null || dockOut || dragging || hwnd == IntPtr.Zero) return;
             if (Host != null && Host.HitRectCount == 0) _ = UpdateHitRects();   // 刚换了图：马上量能点的范围，探出来 / 缩回去才跟得上鼠标
             bool inside = Host != null && Host.MouseOverHit;   // 只算露出来的那截（能点的区域），窗口其余是透明的
             if (inside)

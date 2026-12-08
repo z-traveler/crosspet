@@ -117,12 +117,16 @@ function makePluginHostEnv() {
   const ctx = {
     document: doc,
     console,
-    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
     chrome: { webview: { postMessage: m => posted.push(JSON.parse(JSON.stringify(m))) } },
   }
-  ctx.window = ctx
-  ctx.globalThis = ctx
   vm.createContext(ctx)
+  const globalWin = vm.runInContext('this', ctx)
+  ctx.window = globalWin
+  ctx.globalThis = globalWin
+  ctx.getComputedStyle = function (el) {
+    if (this !== globalWin) throw new TypeError('Illegal invocation')
+    return el && el._cs ? el._cs : { display: 'block', visibility: 'visible', opacity: '1' }
+  }
   vm.runInContext(PLUGIN_HOST_JS, ctx, { filename: 'plugin-host.js' })
   return { ctx, doc, body, head, html, foot, caption, quota, posted, host: ctx.CrossPetPluginHost }
 }
@@ -193,6 +197,25 @@ async function runTests() {
       assert.ok(!host.isInteractiveTarget(btn))
     }],
 
+    ['collectHitRects binds getComputedStyle receiver and handles hidden/text nodes', async () => {
+      const { host, body } = makePluginHostEnv()
+      const badge = new El('button', 'omni-inbox-badge')
+      badge._rect = { left: 10, top: 30, width: 42, height: 22 }
+      const hidden = new El('div', 'hidden-badge')
+      hidden._rect = { left: 20, top: 20, width: 20, height: 20 }
+      hidden._cs = { display: 'none', visibility: 'visible', opacity: '1' }
+      body.appendChild(badge)
+      body.appendChild(hidden)
+
+      host.registerHitSelector('#omni-inbox-badge')
+      host.registerHitSelector('#hidden-badge')
+      const rects = []
+      host.collectHitRects(rects)
+      assert.strictEqual(JSON.stringify(rects), JSON.stringify([[8, 28, 46, 26]]))
+
+      assert.ok(host.isInteractiveTarget({ nodeType: 3, parentElement: badge }))
+    }],
+
     ['onSessionCardClick toggles class and dispatches metadata', async () => {
       const { host, html } = makePluginHostEnv()
       let clicked = null
@@ -238,7 +261,8 @@ async function runTests() {
       assert.ok(tagPos > 0 && tagPos < inlinePos, 'plugin-host.js must be loaded before final inline script')
       assert.ok(INDEX_HTML.includes('html.omni-compact #fit'), 'index.html missing omni-compact CSS')
       assert.ok(INDEX_HTML.includes('html.has-host-color #shadow'), 'index.html missing host-color shadow ring CSS')
-      assert.ok(INDEX_HTML.includes('html.no-name #originBadge'), 'index.html missing showName respect for originBadge')
+      assert.ok(!INDEX_HTML.includes('html.no-name #originBadge'), 'index.html should keep #originBadge independent of showName')
+      assert.ok(INDEX_HTML.includes('html.tucked #originBadge'), 'index.html missing tucked hide rule for originBadge')
     }],
 
     ['settings.html hides native ai tab and exposes plugin tab according to pluginCaps', async () => {

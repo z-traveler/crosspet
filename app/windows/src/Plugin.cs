@@ -61,6 +61,7 @@ namespace CrossPet.Plugins
         bool RegisterHotKey(int id, uint modifiers, uint vk, Action callback);
         void UnregisterHotKey(int id);
         void EvalJs(string windowId, string js);
+        void SetDockHold(string windowId, bool hold);
         void Log(string message);
     }
 
@@ -676,6 +677,20 @@ namespace CrossPet
                 }
                 if (companions.TryGetValue(windowId, out var comp) || companions.TryGetValue("origin:" + windowId, out comp))
                     comp.Js(js);
+            });
+        }
+
+        public void SetDockHold(string windowId, bool hold)
+        {
+            OnUi(() =>
+            {
+                if (string.IsNullOrEmpty(windowId) || windowId == "main")
+                {
+                    SetPluginDockHold(hold);
+                    return;
+                }
+                if (companions.TryGetValue(windowId, out var comp) || companions.TryGetValue("origin:" + windowId, out comp))
+                    comp.SetPluginDockHold(hold);
             });
         }
 

@@ -210,7 +210,7 @@ html.no-name #caption { display: none; }
 /* 插件扩展：来源主机名牌、主机配色脚环、可点击多会话卡片、精简通知模式 */
 #originBadge { display: inline-flex; align-items: center; gap: calc(3px * var(--k)); margin-top: calc(1px * var(--k)); padding: 0 calc(6px * var(--k));
   border-radius: calc(6px * var(--k)); background: rgba(255,255,255,.78); color: #6b4a3a; font-size: calc(9.5px * var(--k)); line-height: 1.35; max-width: calc(220px * var(--k)); }
-#originBadge.hidden, html.no-name #originBadge { display: none; }
+#originBadge.hidden { display: none; }
 html.tucked #originBadge { display: none !important; }
 #originBadge .origin-dot { color: var(--host-color, #888); font-size: .85em; line-height: 1; }
 #originBadge .origin-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -527,13 +527,22 @@ function hitRects() {
     if (ph?.collectHitRects) ph.collectHitRects(out, r => r)
     return JSON.stringify(out)
   }
-  if (tucked) {   // 缩在边上：只有露出来的那截能点 / 能让她探出来
+  if (tucked) {   // 缩在边上：露出来的那截 + 插件交互元素都能点
     const b = shownRect()
-    if (!b) return '[]'
-    const hasArt = document.documentElement.classList.contains('tucked-art')
-    const x = !hasArt && tucked === 'left' ? b.left + b.width / 2 : b.left
-    const w = !hasArt ? b.width / 2 : b.width
-    return JSON.stringify([[x - 4, b.top - 4, w + 8, b.height + 8].map(Math.round)])
+    if (b) {
+      const hasArt = document.documentElement.classList.contains('tucked-art')
+      const x = !hasArt && tucked === 'left' ? b.left + b.width / 2 : b.left
+      const w = !hasArt ? b.width / 2 : b.width
+      out.push([x - 4, b.top - 4, w + 8, b.height + 8].map(Math.round))
+    }
+    if (ph?.collectHitRects) {
+      const sx = (canvasW || innerWidth || 1) / (innerWidth || 1)
+      const sy = (canvasH || innerHeight || 1) / (innerHeight || 1)
+      try {
+        ph.collectHitRects(out, (r, el) => el.closest && el.closest('#fit') ? toCanvas(r) : { left: r.left * sx, top: r.top * sy, width: r.width * sx, height: r.height * sy })
+      } catch {}
+    }
+    return JSON.stringify(out)
   }
   for (const id of ['body', 'bubble', 'caption', 'originBadge', 'quota', 'newsCard']) {
     const el = $(id)
@@ -556,7 +565,9 @@ function hitRects() {
   if (ph?.collectHitRects) {
     const sx = (canvasW || innerWidth || 1) / (innerWidth || 1)
     const sy = (canvasH || innerHeight || 1) / (innerHeight || 1)
-    ph.collectHitRects(out, (r, el) => el.closest && el.closest('#fit') ? toCanvas(r) : { left: r.left * sx, top: r.top * sy, width: r.width * sx, height: r.height * sy })
+    try {
+      ph.collectHitRects(out, (r, el) => el.closest && el.closest('#fit') ? toCanvas(r) : { left: r.left * sx, top: r.top * sy, width: r.width * sx, height: r.height * sy })
+    } catch {}
   }
   return JSON.stringify(out)
 }
@@ -1200,6 +1211,7 @@ function setTucked(side, peek = false) {
   cl.toggle('tucked', !!side)
   cl.toggle('tucked-left', side === 'left'); cl.toggle('tucked-right', side === 'right')
   cl.toggle('tucked-art', !!side && !!char()?.poses?.[`edge_${side}`])
+  cl.toggle('tucked-peek', !!side && !!tuckedPeek)
   clearTimeout(thinkTimer); clearTimeout(pending); clearTimeout(revertTimer)
   if (side) { say(''); setPose(`edge_${side}${tuckedPeek ? '_peek' : ''}`, true) }
   else if (was) { pose = null; show(restPose(), true) }
@@ -2492,6 +2504,7 @@ function handleClick(kind, x, y) {
       if (window.CrossPetPluginHost.handleSessionCardClick(sid, currentSessions()[sid] || null, { charId, role, roleInfo })) return
     }
   }
+  if (kind === 'pat') window.CrossPetPluginHost?.dispatch?.('pet:click', { kind, charId, role })
   if (egg) { catchEgg(); return }
   lastActive = Date.now()
   // 摸头记给友谊：主桌宠自己记；额外那只告诉外壳，外壳转给主桌宠页面 notePat(角色)

@@ -131,11 +131,12 @@
   }
 
   function isInteractiveTarget(target) {
-    if (!target || typeof target.closest !== 'function') return false
+    const el = target && target.nodeType === 3 ? target.parentElement : target
+    if (!el || typeof el.closest !== 'function') return false
     try {
-      if (target.closest('[data-plugin-interactive]')) return true
+      if (el.closest('[data-plugin-interactive]')) return true
       for (const sel of hitSelectors) {
-        if (target.closest(sel)) return true
+        if (el.closest(sel)) return true
       }
     } catch {}
     return false
@@ -145,7 +146,7 @@
     const doc = safeDoc()
     if (!doc || !doc.querySelectorAll || hitSelectors.size === 0) return
     const seen = new Set()
-    const getCS = typeof root.getComputedStyle === 'function' ? root.getComputedStyle : null
+    const hasCS = typeof root.getComputedStyle === 'function'
     for (const sel of hitSelectors) {
       let nodes
       try { nodes = doc.querySelectorAll(sel) } catch { continue }
@@ -153,13 +154,17 @@
         if (!el || seen.has(el)) continue
         seen.add(el)
         if (el.classList && (el.classList.contains('hidden') || el.classList.contains('hide'))) continue
-        if (getCS) {
-          const cs = getCS(el)
+        if (hasCS) {
+          let cs = null
+          try { cs = root.getComputedStyle(el) } catch {}
           if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) continue
         }
         if (typeof el.getBoundingClientRect !== 'function') continue
-        const raw = el.getBoundingClientRect()
-        const r = typeof mapRect === 'function' ? mapRect(raw, el) : raw
+        let r
+        try {
+          const raw = el.getBoundingClientRect()
+          r = typeof mapRect === 'function' ? mapRect(raw, el) : raw
+        } catch { continue }
         if (!r || r.width < 1 || r.height < 1) continue
         out.push([Math.round(r.left - 2), Math.round(r.top - 2), Math.round(r.width + 4), Math.round(r.height + 4)])
       }

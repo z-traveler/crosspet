@@ -53,28 +53,49 @@ namespace CrossPet
         void Drag()
         {
             if (IsCompactMode) return;
-            Undock();
-            // 甩：拖动时横向来回反转方向（记住这个方向上的最远点，往回超过 18（按 100% 缩放算）算一次反转），0.9 秒内两次以上就算在甩（惹她生气）
-            var turn = 18 * Host.DpiScale;
-            bool shook = false; double swingX = Host.Left, swingDir = 0; var swings = new List<DateTime>(); var lastShake = DateTime.MinValue;
-            EventHandler onMove = (_, __) =>
+            slideTimer?.Stop();
+            dragging = true;
+            try
             {
-                double x = Host.Left;
-                if (swingDir == 0) { if (Math.Abs(x - swingX) > turn) { swingDir = x > swingX ? 1 : -1; swingX = x; } }
-                else if ((x - swingX) * swingDir > 0) swingX = x;
-                else if ((swingX - x) * swingDir > turn)
+                if (dock != null && hwnd != IntPtr.Zero)
                 {
-                    swingDir = -swingDir; swingX = x;
-                    swings.Add(DateTime.UtcNow);
-                    swings.RemoveAll(t => (DateTime.UtcNow - t).TotalSeconds > 0.9);
-                    if (swings.Count >= 2 && (DateTime.UtcNow - lastShake).TotalSeconds > 0.3) { shook = true; lastShake = DateTime.UtcNow; Js("shaken()"); }
+                    Native.GetWindowRect(hwnd, out var wr);
+                    var wa = DockWorkArea(hwnd, dockScreen);
+                    int h = wr.Bottom - wr.Top;
+                    bool pulledOut = Host.DragEdgeRail(dock, wr.Left, Host.DpiScale, y => DockClampY(y, h, wa));
+                    if (!pulledOut)
+                    {
+                        SavePosition();
+                        return;
+                    }
                 }
-            };
-            Host.LocationChanged += onMove;
-            try { Host.DragMove(); } catch { }
-            Host.LocationChanged -= onMove;
-            SavePosition();
-            if (!shook) CheckDock();   // 甩她的时候松手不贴边
+                Undock();
+                // 甩：拖动时横向来回反转方向（记住这个方向上的最远点，往回超过 18（按 100% 缩放算）算一次反转），0.9 秒内两次以上就算在甩（惹她生气）
+                var turn = 18 * Host.DpiScale;
+                bool shook = false; double swingX = Host.Left, swingDir = 0; var swings = new List<DateTime>(); var lastShake = DateTime.MinValue;
+                EventHandler onMove = (_, __) =>
+                {
+                    double x = Host.Left;
+                    if (swingDir == 0) { if (Math.Abs(x - swingX) > turn) { swingDir = x > swingX ? 1 : -1; swingX = x; } }
+                    else if ((x - swingX) * swingDir > 0) swingX = x;
+                    else if ((swingX - x) * swingDir > turn)
+                    {
+                        swingDir = -swingDir; swingX = x;
+                        swings.Add(DateTime.UtcNow);
+                        swings.RemoveAll(t => (DateTime.UtcNow - t).TotalSeconds > 0.9);
+                        if (swings.Count >= 2 && (DateTime.UtcNow - lastShake).TotalSeconds > 0.3) { shook = true; lastShake = DateTime.UtcNow; Js("shaken()"); }
+                    }
+                };
+                Host.LocationChanged += onMove;
+                try { Host.DragMove(); } catch { }
+                Host.LocationChanged -= onMove;
+                SavePosition();
+                if (!shook) CheckDock();   // 甩她的时候松手不贴边
+            }
+            finally
+            {
+                dragging = false;
+            }
         }
 
         void ShowMenu(bool shift)

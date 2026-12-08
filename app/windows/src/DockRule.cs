@@ -25,5 +25,13 @@ namespace CrossPet
             if (waRight - mid < reach) return "right";
             return null;
         }
+
+        /// <summary>贴边拖动时向屏幕内侧拉出超过阈值才脱停，纵向拖动保留在当前边缘滑轨上</summary>
+        public static bool ShouldPullOut(string side, int dx, double dpiScale)
+        {
+            int inward = side == "left" ? dx : side == "right" ? -dx : 0;
+            int threshold = (int)System.Math.Round(48 * System.Math.Max(0.5, dpiScale));
+            return inward >= threshold;
+        }
     }
 }

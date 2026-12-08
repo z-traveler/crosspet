@@ -46,7 +46,7 @@ namespace CrossPet
         // 贴边
         string dock;
         string dockScreen;
-        bool dockOut, dockHover, dockTucked;
+        bool dockOut, dockHover, dockTucked, dragging, pluginDockHold;
         DateTime? dockLeaveAt, dockEnterAt;
         DateTime dockedAt = DateTime.MinValue;
         readonly Dictionary<string, double> dockCut = new Dictionary<string, double>();
@@ -368,29 +368,50 @@ namespace CrossPet
         void Drag()
         {
             if (closed) return;
-            Undock();
-            // 甩：拖动时横向来回反转方向（往回超过 18（按 100% 缩放算）算一次反转），0.9 秒内两次以上就算在甩
-            var turn = 18 * Host.DpiScale;
-            bool shook = false; double swingX = Host.Left, swingDir = 0; var swings = new List<DateTime>(); var lastShake = DateTime.MinValue;
-            EventHandler onMove = (_, __) =>
+            slideTimer?.Stop();
+            dragging = true;
+            try
             {
-                double x = Host.Left;
-                if (swingDir == 0) { if (Math.Abs(x - swingX) > turn) { swingDir = x > swingX ? 1 : -1; swingX = x; } }
-                else if ((x - swingX) * swingDir > 0) swingX = x;
-                else if ((swingX - x) * swingDir > turn)
+                if (dock != null && hwnd != IntPtr.Zero)
                 {
-                    swingDir = -swingDir; swingX = x;
-                    swings.Add(DateTime.UtcNow);
-                    swings.RemoveAll(t => (DateTime.UtcNow - t).TotalSeconds > 0.9);
-                    if (swings.Count >= 2 && (DateTime.UtcNow - lastShake).TotalSeconds > 0.3) { shook = true; lastShake = DateTime.UtcNow; Js("shaken()"); }
+                    Native.GetWindowRect(hwnd, out var wr);
+                    var wa = Pet.DockWorkArea(hwnd, dockScreen);
+                    int h = wr.Bottom - wr.Top;
+                    bool pulledOut = Host.DragEdgeRail(dock, wr.Left, Host.DpiScale, y => Pet.DockClampY(y, h, wa));
+                    if (!pulledOut)
+                    {
+                        SaveOrigin(force: true);
+                        return;
+                    }
                 }
-            };
-            Host.LocationChanged += onMove;
-            try { Host.DragMove(); } catch { }
-            Host.LocationChanged -= onMove;
-            if (closed) return;
-            SaveOrigin(force: true);
-            if (!shook) CheckDock();
+                Undock();
+                // 甩：拖动时横向来回反转方向（往回超过 18（按 100% 缩放算）算一次反转），0.9 秒内两次以上就算在甩
+                var turn = 18 * Host.DpiScale;
+                bool shook = false; double swingX = Host.Left, swingDir = 0; var swings = new List<DateTime>(); var lastShake = DateTime.MinValue;
+                EventHandler onMove = (_, __) =>
+                {
+                    double x = Host.Left;
+                    if (swingDir == 0) { if (Math.Abs(x - swingX) > turn) { swingDir = x > swingX ? 1 : -1; swingX = x; } }
+                    else if ((x - swingX) * swingDir > 0) swingX = x;
+                    else if ((swingX - x) * swingDir > turn)
+                    {
+                        swingDir = -swingDir; swingX = x;
+                        swings.Add(DateTime.UtcNow);
+                        swings.RemoveAll(t => (DateTime.UtcNow - t).TotalSeconds > 0.9);
+                        if (swings.Count >= 2 && (DateTime.UtcNow - lastShake).TotalSeconds > 0.3) { shook = true; lastShake = DateTime.UtcNow; Js("shaken()"); }
+                    }
+                };
+                Host.LocationChanged += onMove;
+                try { Host.DragMove(); } catch { }
+                Host.LocationChanged -= onMove;
+                if (closed) return;
+                SaveOrigin(force: true);
+                if (!shook) CheckDock();
+            }
+            finally
+            {
+                dragging = false;
+            }
         }
 
         /// <summary>精简菜单：换角色、彩蛋、集合、更新、退出只在主桌宠菜单里</summary>
@@ -566,7 +587,12 @@ namespace CrossPet
             dockOut = DockBusy();
             ApplyDock();
         }
-        bool DockBusy() => Pet.DockBusy(LastPose.HasValue ? new[] { LastPose.Value } : new (string, DateTime)[0], dockedAt, DateTime.UtcNow);
+        public void SetPluginDockHold(bool hold)
+        {
+            pluginDockHold = hold;
+            UpdateDock();
+        }
+        bool DockBusy() => pluginDockHold || Pet.DockBusy(LastPose.HasValue ? new[] { LastPose.Value } : new (string, DateTime)[0], dockedAt, DateTime.UtcNow);
         public void UpdateDock()
         {
             if (dock == null || closed) return;
@@ -629,7 +655,7 @@ namespace CrossPet
         }
         void UpdateDockHover()
         {
-            if (dock == null || dockOut || hwnd == IntPtr.Zero || closed) return;
+            if (dock == null || dockOut || dragging || hwnd == IntPtr.Zero || closed) return;
             if (Host.HitRectCount == 0) _ = UpdateHitRects();
             bool inside = Host.MouseOverHit;
             if (inside)

@@ -137,6 +137,35 @@ namespace CrossPet
             SendMessage(Handle, 0xA1 /* WM_NCLBUTTONDOWN */, (IntPtr)2 /* HTCAPTION */, IntPtr.Zero);
         }
 
+        /// <summary>贴边状态拖动：沿当前边缘上下滑动并限位；只有向屏幕内侧拖出超过阈值才返回 true 交由自由拖动</summary>
+        public bool DragEdgeRail(string side, int lockedX, double dpiScale, Func<int, int> clampY)
+        {
+            if (IsDisposed || !IsHandleCreated) return false;
+            GetCursorPos(out var startCursor);
+            Native.GetWindowRect(Handle, out var startRect);
+            int lastY = startRect.Top;
+            while (!IsDisposed && IsHandleCreated && (Forms.Control.MouseButtons & Forms.MouseButtons.Left) != 0)
+            {
+                GetCursorPos(out var cur);
+                int dx = cur.X - startCursor.X;
+                int dy = cur.Y - startCursor.Y;
+                int nextY = clampY != null ? clampY(startRect.Top + dy) : startRect.Top + dy;
+                if (DockRule.ShouldPullOut(side, dx, dpiScale))
+                {
+                    Native.MoveTo(Handle, startRect.Left + dx, nextY);
+                    return true;
+                }
+                if (nextY != lastY)
+                {
+                    Native.MoveTo(Handle, lockedX, nextY);
+                    lastY = nextY;
+                }
+                Forms.Application.DoEvents();
+                System.Threading.Thread.Sleep(8);
+            }
+            return false;
+        }
+
         /// <summary>窗口所在屏幕的系统缩放（1 = 100%）</summary>
         public double DpiScale
         {
