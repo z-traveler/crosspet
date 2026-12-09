@@ -16,6 +16,7 @@
   let originBadge = null
   let hostRingEnabled = true
   let sessionCardClickHandler = null
+  let characterLineProvider = null
   let lastSettingsState = null
 
   function postToHost(msg) {
@@ -366,6 +367,24 @@
     postToHost({ updateHitRects: true })
   }
 
+  function setCharacterLineProvider(fn) {
+    characterLineProvider = typeof fn === 'function' ? fn : null
+  }
+
+  function getCharacterLines(pose) {
+    if (!characterLineProvider) return { charId: '', lines: [] }
+    try {
+      const res = characterLineProvider(String(pose || ''))
+      if (res && typeof res === 'object') {
+        return {
+          charId: typeof res.charId === 'string' ? res.charId : '',
+          lines: Array.isArray(res.lines) ? res.lines.filter(x => typeof x === 'string' && x.trim()) : [],
+        }
+      }
+    } catch {}
+    return { charId: '', lines: [] }
+  }
+
   const api = {
     manifest,
     boot,
@@ -387,6 +406,8 @@
     postAction,
     send: postToHost,
     refreshHitRects,
+    setCharacterLineProvider,
+    getCharacterLines,
   }
 
   root.CrossPetPluginHost = api

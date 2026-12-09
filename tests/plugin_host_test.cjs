@@ -216,6 +216,17 @@ async function runTests() {
       assert.ok(host.isInteractiveTarget({ nodeType: 3, parentElement: badge }))
     }],
 
+    ['setCharacterLineProvider exposes character lines to plugins with safe default', async () => {
+      const { host } = makePluginHostEnv()
+      assert.strictEqual(JSON.stringify(host.getCharacterLines('happy')), JSON.stringify({ charId: '', lines: [] }))
+      host.setCharacterLineProvider(pose => ({
+        charId: 'claude',
+        lines: pose === 'happy' ? ['完成！', ''] : ['等一下'],
+      }))
+      assert.strictEqual(JSON.stringify(host.getCharacterLines('happy')), JSON.stringify({ charId: 'claude', lines: ['完成！'] }))
+      assert.strictEqual(JSON.stringify(host.getCharacterLines('asking')), JSON.stringify({ charId: 'claude', lines: ['等一下'] }))
+    }],
+
     ['onSessionCardClick toggles class and dispatches metadata', async () => {
       const { host, html } = makePluginHostEnv()
       let clicked = null

@@ -347,6 +347,10 @@ const char = () => manifest.characters[charId]
 // 是的话它的状态 / 多会话 / 庆祝也由她来演
 const standsIn = id => StandIn.covers(manifest?.characters?.[charId]?.reactTo, charId, id)
 const linesOf = p => (char()?.lines && char().lines[p]) || LOCAL_LINES[p]
+window.CrossPetPluginHost?.setCharacterLineProvider?.(p => ({
+  charId: charId || '',
+  lines: Array.isArray(linesOf(p)) ? linesOf(p).slice() : [],
+}))
 function framesFor(p) {
   const c = char(); if (!c) return []
   for (let q = p, i = 0; q && i < 4; q = POSE_FALLBACK[q], i++) if (c.poses[q]) return c.poses[q]   // 没画的顺着替补往下找
