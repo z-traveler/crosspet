@@ -1265,10 +1265,12 @@ function shownRect() {   // 画布坐标
   return { left: r.left + (r.width - w) * (isNaN(px) ? 0.5 : px), top: r.top + r.height - h, width: w, height: h }
 }
 function dockCut(side) {
+  // 贴边立绘的切口即画布边缘；直接返回稳态坐标，避免在 slideFrom 动画或立绘尚未载入时量偏并被外壳缓存
+  if (char()?.poses?.[`edge_${side}`]) return side === 'left' ? 0 : Math.round(canvasW || $('fit')?.clientWidth || innerWidth)
   const b = shownRect()
   if (!b) return null
-  if (!char()?.poses?.[`edge_${side}`]) return Math.round(b.left + b.width / 2)
-  return Math.round(side === 'left' ? b.left : b.left + b.width)
+  const stageTx = typeof DOMMatrix === 'function' ? new DOMMatrix(getComputedStyle($('stage')).transform || 'none').m41 : 0
+  return Math.round(b.left - stageTx + b.width / 2)
 }
 
 // 刚更新完重新打开：开心一下告诉你现在是新版本（等登场招呼演完再说）

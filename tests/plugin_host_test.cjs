@@ -334,6 +334,56 @@ async function runTests() {
       assert.ok(p.$('agyQuotaModeRow').classList.contains('hidden'))
       assert.ok(!aggRow.classList.contains('hidden'))
     }],
+
+    ['dockCut returns steady-state cut ignoring stage transform and unloaded edge art', async () => {
+      const m = INDEX_HTML.match(/function dockCut\(side\) \{[\s\S]*?\n\}/)
+      assert.ok(m, 'dockCut function not found in index.html')
+      let rect = { left: 134, top: 60, width: 82, height: 181 }
+      let poses = { edge_left: ['edge_left.webp'], edge_right: ['edge_right.webp'] }
+      let canvasW = 410
+      let fitWidth = 410
+      let stageTransform = 'matrix(1, 0, 0, 1, 134, 0)'
+      const ctx = {
+        get canvasW() { return canvasW },
+        innerWidth: 260,
+        $: id => (id === 'fit' ? { clientWidth: fitWidth } : { id }),
+        char: () => ({ poses }),
+        shownRect: () => rect,
+        getComputedStyle: () => ({ transform: stageTransform }),
+        DOMMatrix: class {
+          constructor(v) {
+            const parts = typeof v === 'string' && v.startsWith('matrix(')
+              ? v.slice(7, -1).split(',').map(Number)
+              : null
+            this.m41 = parts && parts.length === 6 ? parts[4] : 0
+          }
+        },
+      }
+      vm.createContext(ctx)
+      vm.runInContext(m[0], ctx)
+
+      // Edge art present: immune to in-flight slideFrom translateX and unloaded image
+      assert.strictEqual(ctx.dockCut('left'), 0)
+      rect = null
+      assert.strictEqual(ctx.dockCut('left'), 0)
+      stageTransform = 'matrix(1, 0, 0, 1, -134, 0)'
+      assert.strictEqual(ctx.dockCut('right'), 410)
+      canvasW = 0
+      fitWidth = 260
+      assert.strictEqual(ctx.dockCut('right'), 260)
+
+      // Fallback sprite (no edge_left): subtracts active stage translateX
+      poses = { idle: ['idle.webp'] }
+      canvasW = 410
+      rect = { left: 134, top: 60, width: 156, height: 181 }
+      stageTransform = 'matrix(1, 0, 0, 1, 7, 0)'
+      assert.strictEqual(ctx.dockCut('left'), 205)
+      stageTransform = 'none'
+      rect = { left: 127, top: 60, width: 156, height: 181 }
+      assert.strictEqual(ctx.dockCut('left'), 205)
+      rect = null
+      assert.strictEqual(ctx.dockCut('left'), null)
+    }],
   ]
 
   let failed = 0
