@@ -25,7 +25,7 @@ namespace CrossPet
         string lastHitRects;
         async Task UpdateHitRects()
         {
-            if (Host == null || !ready || (Forms.Control.MouseButtons & Forms.MouseButtons.Left) != 0) return;
+            if (Host == null || !ready || concealed || sessionLocked || Host.Alpha == 0 || (Forms.Control.MouseButtons & Forms.MouseButtons.Left) != 0) return;
             var json = await Eval("hitRects()");
             if (json == lastHitRects || json == "null") return;
             lastHitRects = json;

@@ -113,7 +113,7 @@ namespace CrossPet
         }
 
         /// <summary>改大小：窗口 = 画布 × 人物大小，网页按人物大小缩放；放在哪见 Anchor</summary>
-        void ApplyScale(double scale, Anchor anchor = Anchor.Bottom)
+        void ApplyScale(double scale, Anchor anchor = Anchor.Bottom, bool save = true)
         {
             if (IsCompactMode) return;
             Native.GetWindowRect(hwnd, out var old);
@@ -127,7 +127,7 @@ namespace CrossPet
             shownFootPx = footPx;
             if (dock == null) (x, y) = Clamp(x, y, w, h);   // 贴着边时不夹：窗口本来就有一截在屏幕外，之后 ApplyDock 会重新对齐
             Native.MoveTo(hwnd, x, y);
-            SavePosition();
+            if (save) SavePosition();
         }
 
         /// <summary>人物大小 / 文字大小变了：交给网页算画布（规则在 app/web/text-size.js），按回来的尺寸设窗口。
@@ -168,7 +168,7 @@ namespace CrossPet
             {
                 var k = Math.Min(1, (DateTime.Now - start).TotalSeconds / 0.2);
                 shownScale = from + (target - from) * (1 - Math.Pow(1 - k, 3));
-                ApplyScale(shownScale);
+                ApplyScale(shownScale, save: k >= 1);
                 if (k >= 1) { scaleTimer.Stop(); if (dock != null) ApplyDock(); }   // 贴着边时调完大小重新对齐边缘
             };
             scaleTimer.Start();

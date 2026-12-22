@@ -49,7 +49,7 @@ namespace CrossPet
             concealed = c;
             Host.ForcePassThrough = c;   // 藏着时鼠标穿过整个窗口
             if (c) { openMenu?.Close(); Host.SetVisible(false); if (hwnd != IntPtr.Zero) Native.DropFromTop(hwnd); }
-            else { Host.SetVisible(true); Raise(); }
+            else { Host.SetVisible(true); Raise(); _ = UpdateHitRects(); }
             UpdatePageHidden();
             SyncCompanionWindows();   // 多桌宠：额外那几只一起藏 / 一起出来
         }

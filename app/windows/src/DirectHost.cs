@@ -40,8 +40,34 @@ namespace CrossPet
         /// <summary>窗口收到的消息先给它看（主桌宠的全局快捷键 WM_HOTKEY）：返回 true = 处理掉了</summary>
         public Func<int, IntPtr, bool> MessageHook { get; set; }
 
+        bool forcePassThrough, forcePassThroughApplied;
         /// <summary>一直让鼠标穿过（藏着、备着）：不管鼠标在哪都不接</summary>
-        public bool ForcePassThrough { get; set; }
+        public bool ForcePassThrough
+        {
+            get => forcePassThrough;
+            set
+            {
+                if (forcePassThrough == value) return;
+                forcePassThrough = value;
+                forcePassThroughApplied = false;
+                if (value)
+                {
+                    MouseOverHit = false;
+                    SetYield(false);
+                    if (IsHandleCreated && !IsDisposed)
+                    {
+                        ApplyTransparentStyle(transparent: true);
+                        forcePassThroughApplied = true;
+                    }
+                    passTimer.Stop();
+                }
+                else if (!IsDisposed)
+                {
+                    passTimer.Start();
+                    UpdatePassThrough();
+                }
+            }
+        }
         /// <summary>鼠标现在在能点的那几块上（贴边时判断探不探出来）</summary>
         public bool MouseOverHit { get; private set; }
 
@@ -74,6 +100,12 @@ namespace CrossPet
         {
             base.OnHandleCreated(e);
             SetLayeredWindowAttributes(Handle, 0, alpha, LWA_ALPHA);
+            if (forcePassThrough)
+            {
+                ApplyTransparentStyle(transparent: true);
+                forcePassThroughApplied = true;
+                passTimer.Stop();
+            }
         }
         protected override void OnPaintBackground(Forms.PaintEventArgs e) { }   // 没有重定向画布，画了也看不见
         protected override void WndProc(ref Forms.Message m)
@@ -104,21 +136,43 @@ namespace CrossPet
         public void ClearHitRects() { hitRects = new List<Rectangle>(); MouseOverHit = false; }
         public int HitRectCount => hitRects.Count;
 
+        void ApplyTransparentStyle(bool transparent)
+        {
+            var ex = Native.GetWindowLong(Handle, Native.GWL_EXSTYLE);
+            var want = transparent ? ex | WS_EX_TRANSPARENT : ex & ~WS_EX_TRANSPARENT;
+            if (want != ex) Native.SetWindowLong(Handle, Native.GWL_EXSTYLE, want);
+        }
+
         /// <summary>按住左键时不改（拖动中，或在别的窗口上按着拖过来）</summary>
         void UpdatePassThrough()
         {
             if (!IsHandleCreated || IsDisposed) return;
-            Native.GetWindowRect(Handle, out var wr);
-            GetCursorPos(out var p);
-            var local = new Point(p.X - wr.Left, p.Y - wr.Top);
-            var over = !ForcePassThrough && hitRects.Any(r => r.Contains(local));
+            if (forcePassThrough)
+            {
+                MouseOverHit = false;
+                SetYield(false);
+                if (!forcePassThroughApplied)
+                {
+                    ApplyTransparentStyle(transparent: true);
+                    forcePassThroughApplied = true;
+                }
+                return;
+            }
+            var over = false;
+            if (hitRects.Count > 0 && Native.GetWindowRect(Handle, out var wr) && GetCursorPos(out var p))
+            {
+                var local = new Point(p.X - wr.Left, p.Y - wr.Top);
+                for (int i = 0; i < hitRects.Count; i++)
+                {
+                    if (hitRects[i].Contains(local)) { over = true; break; }
+                }
+            }
             MouseOverHit = over;
-            if (!ForcePassThrough && (Forms.Control.MouseButtons & Forms.MouseButtons.Left) != 0) return;
-            SetYield(YieldRule.Next(yielding, over, YieldRule.OnlyCtrl(vk => (GetAsyncKeyState(vk) & 0x8000) != 0)));
+            if ((Forms.Control.MouseButtons & Forms.MouseButtons.Left) != 0) return;
+            var ctrlOnly = over && !yielding && YieldRule.OnlyCtrl(vk => (GetAsyncKeyState(vk) & 0x8000) != 0);
+            SetYield(YieldRule.Next(yielding, over, ctrlOnly));
             if (yielding) over = false;   // 让开着：鼠标穿过她
-            var ex = Native.GetWindowLong(Handle, Native.GWL_EXSTYLE);
-            var want = over ? ex & ~WS_EX_TRANSPARENT : ex | WS_EX_TRANSPARENT;
-            if (want != ex) Native.SetWindowLong(Handle, Native.GWL_EXSTYLE, want);
+            ApplyTransparentStyle(transparent: !over);
         }
 
         /// <summary>让开着（见 YieldRule）：网页变透明（setYield），窗口让鼠标穿过</summary>

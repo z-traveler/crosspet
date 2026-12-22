@@ -81,7 +81,8 @@ namespace CrossPet
             };
             // 拖动 / 单击 / 右键：网页收到鼠标后交给外壳（pointer 消息，见 HandlePointer），外壳照旧处理（和 macOS 版的 DragView 一样）
             // 鼠标只在桌宠本体、气泡、名牌、额度上才接（hitRects），窗口其余地方穿过去，点击直接落到后面的窗口
-            Every(TimeSpan.FromMilliseconds(250), () => { _ = UpdateHitRects(); });
+            // 界面变化时会主动推 updateHitRects，这里仅保留低频兜底轮询
+            Every(TimeSpan.FromMilliseconds(1000), () => { _ = UpdateHitRects(); });
             Every(TimeSpan.FromMilliseconds(80), UpdateDockHover);
             // 换了系统缩放（改了缩放、拖到缩放不同的另一块屏幕）：窗口按新缩放重设物理像素大小，脚底不动
             Host.DpiChanged += (_, __) => ui.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
@@ -136,7 +137,7 @@ namespace CrossPet
                         var locked = e.Reason == SessionSwitchReason.SessionLock;
                         var wasLocked = sessionLocked; sessionLocked = locked;
                         UpdatePageHidden();
-                        if (wasLocked && !locked) RefreshCodexQuota(CodexWhy.Tick);   // 锁屏时没查：解锁补一次（自带间隔，不会多问）
+                        if (wasLocked && !locked) { _ = UpdateHitRects(); RefreshCodexQuota(CodexWhy.Tick); }   // 锁屏时没查：解锁补一次（自带间隔，不会多问）
                     }));
             };
             // 检查更新：启动后 20 秒、之后每 3 小时，电脑从睡眠中醒来时也查一次（很多人的电脑一直不关机，只是合盖）
@@ -218,6 +219,7 @@ namespace CrossPet
                     if (CompanionsForwarding) StartForwarding();
                     FollowForeground("startup");
                     await core.ExecuteScriptAsync($"window.CrossPetPluginHost?.boot({PluginBootstrapJson("main", "index")})");
+                    _ = UpdateHitRects();
                 };
                 // 立绘加载失败时网页发消息过来：记进日志（每次启动最多 5 条），反馈里能看出是哪张图、为什么
                 core.WebMessageReceived += (_, a) =>

@@ -90,7 +90,7 @@ namespace CrossPet
                 SaveOrigin();   // 走了以后这个客户端又干活：回到这里出现
                 SyncWithMain();
             };
-            Every(250, () => _ = UpdateHitRects());
+            Every(1000, () => _ = UpdateHitRects());
             Every(80, UpdateDockHover);
             Host.DpiChanged += (_, __) => ui.BeginInvoke(DispatcherPriority.Loaded, new Action(() => { lastHitRects = null; dockCut.Clear(); ApplySizes(Pet.Anchor.Feet); }));
             Host.Load += async (_, __) => await InitWeb(env);
@@ -141,6 +141,7 @@ namespace CrossPet
                     Js($"window.CrossPetPluginHost?.boot({pet.PluginBootstrapJson(Id, "index")})");
                     if (leaving) Js("leaveNow()");
                     Arrived();
+                    _ = UpdateHitRects();
                 };
                 core.WebMessageReceived += (_, a) =>
                 {
@@ -206,6 +207,7 @@ namespace CrossPet
             UpdatePageHidden();
             pet.FeedCompanion(this);
             Arrived();
+            _ = UpdateHitRects();
         }
 
         /// <summary>站到桌面上以后：上次贴着边的接着贴</summary>
@@ -353,7 +355,7 @@ namespace CrossPet
         string lastHitRects;
         async Task UpdateHitRects()
         {
-            if (!ready || closed || (Forms.Control.MouseButtons & Forms.MouseButtons.Left) != 0) return;
+            if (!ready || closed || parked || concealedShown || pet.SessionLocked || Host == null || Host.Alpha == 0 || (Forms.Control.MouseButtons & Forms.MouseButtons.Left) != 0) return;
             var json = await Eval("hitRects()");
             if (closed || json == lastHitRects || json == "null") return;
             lastHitRects = json;
@@ -542,7 +544,7 @@ namespace CrossPet
                 concealedShown = hidden;
                 Host.ForcePassThrough = hidden;
                 if (hidden) { openMenu?.Close(); Host.SetVisible(false); Native.DropFromTop(hwnd); }
-                else { Host.SetVisible(true); Raise(); }
+                else { Host.SetVisible(true); Raise(); _ = UpdateHitRects(); }
                 UpdatePageHidden();
             }
             var top = pet.Topmost;

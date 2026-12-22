@@ -65,6 +65,12 @@ html.aura-off #aura, html.aura-off .aura-rings { display: none; }
 #fx.rest { opacity: 0; transition: opacity 1.2s; }
 /* 看不见（被挡住、锁屏）：所有动画暂停 */
 html.frozen *, html.frozen *::before, html.frozen *::after { animation-play-state: paused !important; }
+/* 闲置歇着 / 贴边隐藏时暂停常驻循环动画，避免空闲期持续重绘透明窗口 */
+html.resting #body, html.resting #aura,
+html.resting .mini, html.resting .mini *,
+html.tucked:not(.tucked-peek) #body,
+html.tucked #aura, html.tucked #fx, html.tucked #cards, html.tucked #cards *,
+html.tucked .mini, html.tucked .mini * { animation-play-state: paused !important; }
 /* 多会话：每个正在干活的对话一张小卡片，放在桌宠两侧 / 四个角 */
 #cards { position: absolute; inset: 0; pointer-events: none; }
 .scard { position: absolute; width: 66px; height: 56px; transition: left .35s ease, top .35s ease, opacity .35s ease, transform .35s ease; opacity: 0; transform: scale(.6); }
@@ -402,6 +408,7 @@ function setFx(p, instant, as) {
     const inner = !window.CrossFx || as === 'none' ? '' : named && CrossFx.named?.[named] ? CrossFx.named[named] : CrossFx.surroundings(as || p)
     fx.innerHTML = inner ? `<svg viewBox="0 0 ${CrossFx.CW} ${CrossFx.CH}" xmlns="http://www.w3.org/2000/svg">${inner}</svg>` : ''
     fx.classList.remove('hide')
+    if (typeof onFxMutation === 'function') onFxMutation()
   }
   if (instant) { render(); return }
   fx.classList.add('hide')
@@ -436,6 +443,7 @@ function syncMini() {
   miniHelper.setCrew(MiniHelper.crew(charId, { store: friendStoreRead(), manifest, today: Friendship.localDay(Date.now()), levelOf: Friendship.level, friends: minisFrom !== 'own' }))
   miniHelper.setOn(true)
   miniHelper.setMood(MiniHelper.moodOf(pose))
+  miniHelper.setResting(fxResting && RESTING.has(pose))
 }
 setInterval(syncMini, 60_000)
 // 主桌宠这边小帮手看得见：看不见时不记送礼、不演，等看得见了补演（不然那一次就白丢了）。
@@ -451,7 +459,7 @@ function miniGift(from) {
   miniHelper?.gift(from)
 }
 // 名牌上的名字：设置里可以关掉（额度照常显示）
-function setShowName(on) { document.documentElement.classList.toggle('no-name', !on) }
+function setShowName(on) { document.documentElement.classList.toggle('no-name', !on); bumpHitRects() }
 // 文字大小（设置里和人物大小分开调）：外壳交来人物大小、文字大小、锁没锁；这里定好文字区域放大多少（--k），
 // 把画布尺寸交回外壳去设窗口（窗口 = 画布 × 人物大小）。规则在 text-size.js；锁着时 k = 1，和以前一样
 function setSizes(size, textSize, linked) {
@@ -492,8 +500,12 @@ function toCanvas(r) { return { left: (r.left - fitX) / fit, top: (r.top - fitY)
 //   toShell({ pointer: 'click', x, y })          单击，x、y 是画布坐标（和以前外壳算好交给 handleClick 的一样）
 //   toShell({ pointer: 'menu', shift })          右键
 // 网页自己不响应这些点击（卡片按钮也照旧由 handleClick 按坐标判断），和以前收不到鼠标时一样
-let pointerBridge = false
+let pointerBridge = false, hitRectsBump = 0
 function setPointerBridge(on) { pointerBridge = !!on }
+function bumpHitRects() {
+  if (!pointerBridge || hitRectsBump) return
+  hitRectsBump = setTimeout(() => { hitRectsBump = 0; toShell({ updateHitRects: true }) }, 50)
+}
 {
   let down = null
   const isPluginEl = e => !!(window.CrossPetPluginHost?.isInteractiveTarget?.(e.target))
@@ -548,12 +560,21 @@ function hitRects() {
     }
     return JSON.stringify(out)
   }
+  const fig = $('figure')
   for (const id of ['body', 'bubble', 'caption', 'originBadge', 'quota', 'newsCard']) {
     const el = $(id)
     if (!el || (id === 'bubble' && el.classList.contains('hide')) || el.classList.contains('hidden')) continue
     const cs = getComputedStyle(el)
     if (cs.display === 'none' || cs.visibility === 'hidden') continue
-    const r = toCanvas(el.getBoundingClientRect())
+    let r
+    if (id === 'body' && fig && el.offsetParent === fig && el.offsetWidth >= 1 && el.offsetHeight >= 1 && fig.offsetWidth >= 1 && fig.offsetHeight >= 1) {
+      // 用静止排版框并预留晃动余量，避免 m-bob 等 transform 动画每帧改变坐标使外壳缓存失效
+      const f = toCanvas(fig.getBoundingClientRect())
+      const sx = f.width / fig.offsetWidth, sy = f.height / fig.offsetHeight
+      r = { left: f.left + el.offsetLeft * sx - 2, top: f.top + el.offsetTop * sy - 6, width: el.offsetWidth * sx + 4, height: el.offsetHeight * sy + 6 }
+    } else {
+      r = toCanvas(el.getBoundingClientRect())
+    }
     if (r.width < 1 || r.height < 1) continue
     out.push([r.left - 4, r.top - 4, r.width + 8, r.height + 8].map(Math.round))
   }
@@ -599,9 +620,16 @@ function farewell(line, ms = 2000) {
 function say(line) {
   if (farewellLine !== null && line !== farewellLine) return
   const b = $('bubble')
-  if (!line) { b.classList.add('hide'); return }
+  if (!line) {
+    const wasShown = !b.classList.contains('hide')
+    b.classList.add('hide')
+    if (wasShown) bumpHitRects()
+    return
+  }
+  const changed = b.textContent !== line || b.classList.contains('hide')
   b.textContent = line
   b.classList.remove('hide')
+  if (changed) bumpHitRects()
 }
 // ---- 久坐、喝水提醒（设置里默认关；计时规则在 break-reminders.js）----
 // 只按时间算；到点主桌宠伸个懒腰（久坐）或开心一下（喝水，以后画了 drink 就用上），说一句，半分钟后自己收起，不用点。
@@ -878,7 +906,7 @@ function setQuotaAggregate(on) { quotaAggregate = !!on; renderQuota() }
 function renderQuota() {
   const el = $('quota')
   el.style.gridTemplateColumns = ''
-  if (egg) { el.replaceChildren(); el.className = ''; return }
+  if (egg) { el.replaceChildren(); el.className = ''; bumpHitRects(); return }
   // 写了 reactTo（代演）的角色，即使没开「合并显示各家额度」，小窗也列出她响应的那几家
   // （不然她自己没有额度，小窗一直是空的）
   const reactTo = manifest?.characters?.[charId]?.reactTo
@@ -888,6 +916,7 @@ function renderQuota() {
     QuotaAggregate.render(el, QuotaAggregate.rows(quota, charId, ids, id => manifest?.characters?.[id]?.name || id), undefined, quotaStyle)
     appendResetNotice(el)
     appendPeakBar(el)
+    bumpHitRects()
     return
   }
   const q = quota[charId]
@@ -899,7 +928,7 @@ function renderQuota() {
     appendPeakBar(el)
     // 底栏高度预算（同 appendPeakBar）：额度条加上重置提醒、峰谷条还是放不下，就这一次按文字画，人物不被顶上去
     const k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k')) || 1
-    if ($('foot').offsetHeight <= 62 * Math.max(1, k) + 0.5) return
+    if ($('foot').offsetHeight <= 62 * Math.max(1, k) + 0.5) { bumpHitRects(); return }
   }
   // 多个额度窗口 / 额度池用「｜」隔开，每个占一行，不在半中间折行
   el.replaceChildren(...(q?.text || '').split(/\s*｜\s*/).filter(Boolean).map(t => {
@@ -908,6 +937,7 @@ function renderQuota() {
   el.className = q?.low ? 'low' : ''
   appendResetNotice(el)
   appendPeakBar(el)
+  bumpHitRects()
 }
 // 临时动作（打招呼、开心、被摸头……）演完回到哪：AI 还在干活 / 等你回答就回到那个样子，
 // 不然一条要跑好几分钟的命令中途她演了个招呼，之后一直没有新事件，就会站着不动
@@ -1219,7 +1249,9 @@ function setTucked(side, peek = false) {
   clearTimeout(thinkTimer); clearTimeout(pending); clearTimeout(revertTimer)
   if (side) { say(''); setPose(`edge_${side}${tuckedPeek ? '_peek' : ''}`, true) }
   else if (was) { pose = null; show(restPose(), true) }
+  applyFxRate()
   slideFrom(before, edge)
+  bumpHitRects()
   if (!!side !== !!was) { repaintNow(); repaintSoon() }
 }
 // 透明窗口里藏起额度、名牌时，WebKit 偶尔少擦一行像素（页面有缩放时重绘范围取整），留下一条横线：
@@ -1319,10 +1351,11 @@ function showNews(n) {
   show('happy', true)
   say('')   // 放在 show 后面：show 会说一句开心的台词（「完成！」之类），留在卡片底下，卡片一收起就露出来
   $('newsCard').classList.remove('hidden')
+  if (typeof bumpHitRects === 'function') bumpHitRects()
   clearTimeout(newsTimer)
   newsTimer = setTimeout(hideNews, 30000)   // 不点也会自己收起
 }
-function hideNews() { clearTimeout(newsTimer); $('newsCard').classList.add('hidden') }
+function hideNews() { clearTimeout(newsTimer); $('newsCard').classList.add('hidden'); if (typeof bumpHitRects === 'function') bumpHitRects() }
 // 网页 → 外壳：macOS 走 pet 消息通道，Windows 走 WebView2 的 postMessage
 function toShell(msg) {
   try { if (window.chrome?.webview) window.chrome.webview.postMessage(msg); else window.webkit?.messageHandlers?.pet?.postMessage(msg) } catch {}
@@ -1373,61 +1406,116 @@ function watchStuck() {
 }
 
 // ---- 特效省电 ----
-// 实测（M 系列 Mac）：身边的 SVG 特效（星星、思考云、小卡片）是耗电大头，SVG 自己的时钟跑时整个桌宠占一个核的 16%～19%，
-// 停掉特效只剩 1.5%；人物浮动、光晕是 CSS 变换，几乎不花钱。所以只管特效：
-// - 暂停 SVG 自己的时钟，跟着屏幕刷新按帧推进（#fx、多会话卡片都算）：平时 60 帧（干活时约 11%），省电模式 30 帧（约 8%）。
-//   15 帧时画笔、终端里的字明显一顿一顿，用户反馈过，所以省电模式也不再往下压
-// - 闲着（待机 / 累 / 睡着）超过 30 秒（省电模式 10 秒）：特效淡出并停下；睡着的 zZz 保留，每秒 5 帧
-// - 窗口看不见（被挡住、锁屏、屏幕休眠）：外壳调 setPageHidden(true)，全部暂停
+// - 暂停 SVG 自己的时钟，按目标帧率推进（#fx、多会话卡片都算）：平时 30 帧，省电模式 20 帧；
+//   低帧率（如睡觉 zZz 每秒 5 帧）直接用 setInterval，不再按高刷屏（如 165Hz）空转 rAF；
+//   没有 SVG 节点或贴边隐藏时完全停止循环。
+// - 闲着（待机 / 累 / 睡着）超过 30 秒（省电模式 10 秒）：进入歇着状态，暂停常驻 CSS 循环动画与小帮手待机计时器；
+//   待机 / 累的特效淡出并停下，睡着的 zZz 保留每秒 5 帧。
+// - 窗口看不见（被挡住、锁屏、屏幕休眠）：外壳调 setPageHidden(true)，全部暂停。
 const RESTING = new Set(['idle', 'tired', 'sleeping'])
 let powerSave = false, fxResting = false, pageHidden = false, fxClock = null, fxFps = 0, restTimer = null
+let fxRaf = 0, fxWake = 0, fxLast = 0, restAt = Date.now(), idleFidgetPose = null
+function fxSvgs() { return document.querySelectorAll('#fx svg, #cards svg') }
+function stopFxTimers() {
+  clearInterval(fxClock); fxClock = null
+  clearTimeout(fxWake); fxWake = 0
+  if (fxRaf) { if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(fxRaf); fxRaf = 0 }
+}
+function pauseFxSvg(s, now) {
+  if (s._fxT === undefined) { s.pauseAnimations(); s._fxT = s.getCurrentTime(); s._fxS = now }
+  else if (!s.animationsPaused()) {
+    // 窗口藏起来再露出来（macOS 切换桌面、被挡住又露出）时，WebKit 会自己把暂停的 SVG 动画重新开起来：
+    // 它自己的时钟和这里按帧拨的时间交替生效，终端里的字一帧在一帧不见、zZz 错位（#9 @SkywingJam 发现并录屏对照）。
+    // 重新停住，从上一帧的时间接着走（也不跨过藏起来的那段）
+    s.pauseAnimations(); s._fxT = s._fxLast ?? s.getCurrentTime(); s._fxS = now
+  }
+}
 function fxTick() {
+  const svgs = fxSvgs()
+  if (!svgs.length) { stopFxTimers(); fxFps = 0; return }
   const now = performance.now()
-  for (const s of document.querySelectorAll('#fx svg, #cards svg')) {
-    if (s._fxT === undefined) { s.pauseAnimations(); s._fxT = s.getCurrentTime(); s._fxS = now }
-    else if (!s.animationsPaused()) {
-      // 窗口藏起来再露出来（macOS 切换桌面、被挡住又露出）时，WebKit 会自己把暂停的 SVG 动画重新开起来：
-      // 它自己的时钟和这里按帧拨的时间交替生效，终端里的字一帧在一帧不见、zZz 错位（#9 @SkywingJam 发现并录屏对照）。
-      // 重新停住，从上一帧的时间接着走（也不跨过藏起来的那段）
-      s.pauseAnimations(); s._fxT = s._fxLast ?? s.getCurrentTime(); s._fxS = now
-    }
+  for (const s of svgs) {
+    pauseFxSvg(s, now)
     s._fxLast = s._fxT + (now - s._fxS) / 1000
     s.setCurrentTime(s._fxLast)
   }
 }
+function desiredFxFps() {
+  if (pageHidden || tucked) return 0
+  if (fxResting) return pose === 'sleeping' ? 5 : 0
+  return powerSave ? 20 : 30
+}
 function applyFxRate() {
-  const fps = pageHidden ? 0 : fxResting ? (pose === 'sleeping' ? 5 : 0) : powerSave ? 30 : 60
-  $('fx').classList.toggle('rest', fxResting && pose !== 'sleeping' && !pageHidden)
+  const resting = fxResting && RESTING.has(pose) && !tucked && !pageHidden
+  $('fx').classList.toggle('rest', fxResting && pose !== 'sleeping' && !pageHidden && !tucked)
   document.documentElement.classList.toggle('frozen', pageHidden)
-  if (fps === fxFps && (fps === 0 || fxClock)) return
-  // 停过表（藏起来、闲着歇了）再开：从停下时的那一帧接着走，不一下子跳过停着的那段
-  if (fxFps <= 0 && fps > 0) { const now = performance.now(); for (const s of document.querySelectorAll('#fx svg, #cards svg')) if (s._fxLast !== undefined) { s._fxT = s._fxLast; s._fxS = now } }
+  document.documentElement.classList.toggle('resting', resting)
+  miniHelper?.setResting(fxResting && RESTING.has(pose) && !tucked)
+  const svgs = fxSvgs()
+  const fps = svgs.length ? desiredFxFps() : 0
+  const running = !!(fxClock || fxRaf || fxWake)
+  if (fps === fxFps && (fps === 0 ? !running : running)) return
+  const now = performance.now()
+  // 停过表（藏起来、闲着歇了、贴边）再开：从停下时的那一帧接着走，不一下子跳过停着的那段
+  if (fxFps <= 0 && fps > 0) {
+    for (const s of svgs) if (s._fxLast !== undefined) { s._fxT = s._fxLast; s._fxS = now }
+  }
   fxFps = fps
-  clearInterval(fxClock); fxClock = null
+  stopFxTimers()
+  if (fps === 0) {
+    for (const s of svgs) pauseFxSvg(s, now)
+    return
+  }
+  fxLast = now
   fxTick()   // 新出现的先接管（停住自己的时钟）
-  if (fps > 0) {
-    // 跟着屏幕刷新出帧（隔几帧出一帧），节拍均匀；单用定时器和屏幕刷新对不齐，一帧停得长一帧停得短，移动的文字、画笔看着一抖一抖
-    if (!fxRaf) fxRaf = requestAnimationFrame(fxLoop)
-    // 兜底：窗口在后台、刚从全屏回来时 requestAnimationFrame 可能不触发，这时按定时器走
-    fxClock = setInterval(() => {
-      if (performance.now() - fxLast > 250) { fxLast = performance.now(); fxTick(); if (!fxRaf) fxRaf = requestAnimationFrame(fxLoop) }
-    }, 1000 / Math.min(fps, 10))
+  if (fps <= 10) {
+    fxClock = setInterval(() => { fxLast = performance.now(); fxTick() }, Math.round(1000 / fps))
+    return
+  }
+  scheduleFxFrame(now)
+  // 兜底：窗口在后台、刚从全屏回来时 requestAnimationFrame 可能不触发，这时按定时器走
+  fxClock = setInterval(() => {
+    if (performance.now() - fxLast > 250) { fxLast = performance.now(); fxTick(); scheduleFxFrame(fxLast) }
+  }, 250)
+}
+function scheduleFxFrame(now = performance.now()) {
+  if (fxFps <= 10 || fxRaf || fxWake) return
+  const remain = (1000 / fxFps) - (now - fxLast)
+  const wait = Math.floor(remain - 10)
+  if (wait > 4) {
+    fxWake = setTimeout(() => { fxWake = 0; if (fxFps > 10 && !fxRaf) fxRaf = requestAnimationFrame(fxLoop) }, wait)
+  } else {
+    fxRaf = requestAnimationFrame(fxLoop)
   }
 }
-let fxRaf = 0, fxLast = 0
 function fxLoop(t) {
   fxRaf = 0
-  if (fxFps <= 0) return
+  if (fxFps <= 10) return
   if (t - fxLast >= 1000 / fxFps - 4) { fxLast = t; fxTick() }
-  fxRaf = requestAnimationFrame(fxLoop)
+  scheduleFxFrame(t)
 }
-// 新画上去的特效马上接管，别先按 60 帧跑一下
-new MutationObserver(() => fxTick()).observe(document.getElementById('stage'), { childList: true, subtree: true })
+function onFxMutation() {
+  const now = performance.now()
+  for (const s of fxSvgs()) pauseFxSvg(s, now)
+  applyFxRate()
+}
+// 只观察 #fx 与 #cards 的 SVG 增删变化，不监听整个 #stage（避免插件 DOM 更新反复触发 fxTick）
+const fxObserver = new MutationObserver(onFxMutation)
+fxObserver.observe($('fx'), { childList: true })
+fxObserver.observe($('cards'), { childList: true, subtree: true })
 function noteRest(p) {
   clearTimeout(restTimer)
+  const keepAnchor = !!idleFidgetPose && RESTING.has(p)
+  if (p !== idleFidgetPose) idleFidgetPose = null
   if (fxResting) { fxResting = false; applyFxRate() }
-  if (RESTING.has(p)) restTimer = setTimeout(() => { if (RESTING.has(pose)) { fxResting = true; applyFxRate() } }, powerSave ? 10000 : 30000)
+  if (RESTING.has(p)) {
+    if (!keepAnchor) restAt = Date.now()
+    const wait = Math.max(0, (powerSave ? 10000 : 30000) - (keepAnchor ? Date.now() - restAt : 0))
+    restTimer = setTimeout(() => { if (RESTING.has(pose)) { fxResting = true; applyFxRate() } }, wait)
+  }
 }
+function wakeRest() { if (fxResting) noteRest(pose) }
+$('body').addEventListener('mouseenter', () => { if (fxResting && !tucked && !pageHidden && (pose === 'idle' || pose === 'tired')) noteRest(pose) })
 function setPowerSave(on) { powerSave = !!on; fxFps = -1; noteRest(pose); applyFxRate() }
 // 不睡觉（设置里，默认关）：闲着太久、AI 会话结束都不睡；正睡着时打开就醒过来
 let neverSleep = false
@@ -2513,6 +2601,7 @@ function handleClick(kind, x, y) {
   if (kind === 'pat') window.CrossPetPluginHost?.dispatch?.('pet:click', { kind, charId, role })
   if (egg) { catchEgg(); return }
   lastActive = Date.now()
+  wakeRest()
   // 摸头记给友谊：主桌宠自己记；额外那只告诉外壳，外壳转给主桌宠页面 notePat(角色)
   if (kind === 'pat') { if (role === 'main') notePat(mainCharacter()); else toShell({ patted: true }) }
   // 戳一下记进小本子：同摸头，额外那只交给外壳转给主桌宠（notePoke）
@@ -2690,12 +2779,13 @@ setInterval(() => {
   if (devHeld() || egg || (pose !== 'idle' && pose !== 'tired')) return
   const quiet = Date.now() - lastActive
   if (quiet > SLEEP_AFTER && !neverSleep) { setPose('sleeping'); say(pick(linesOf('sleeping') || [''])); return }
-  if (Math.random() > .42) return
+  if (pageHidden || fxResting || Math.random() > .42) return
   const builtin = ['hum', 'stretch', ...(quiet > 3 * 60 * 1000 ? ['yawn'] : [])]
   const own = (char()?.idleActions || []).filter(hasPose)
   const pool = own.length ? [...own, ...own, ...builtin] : builtin  // 有专属动作时优先用专属的
   const a = pick(pool)
   if (!TRANSIENT[a]) TRANSIENT[a] = 4000
+  idleFidgetPose = a
   show(a, true)
 }, 20000)
 
@@ -2813,6 +2903,7 @@ setInterval(() => { if (eggsEnabled && !devHeld() && !devActive && !egg && Math.
 
 // ---- 生动一点：同一状态有多张图时停留久了换一张；有眨眼帧就偶尔眨眼 ----
 setInterval(() => {
+  if (pageHidden || tucked || fxResting) return
   const frames = framesFor(pose)
   if (!devHeld() && frames.length > 1 && Date.now() - poseSince > 8000) {
     poseSince = Date.now()
@@ -2823,7 +2914,7 @@ setInterval(() => {
   setTimeout(() => {
     const blink = $('blink'), c = char()
     // 只在显示的正是眨眼帧对应的那张 idle、而且换图淡入已经结束时眨眼，否则会和别的图叠在一起
-    if (c && c.blink && c.blinkBase && (pose === 'idle' || pose === 'listening') && currentUrl === c.blinkBase
+    if (!pageHidden && !tucked && c && c.blink && c.blinkBase && (pose === 'idle' || pose === 'listening') && currentUrl === c.blinkBase
         && active.getAttribute('src') === c.blinkBase && !spare.classList.contains('on') && Date.now() - swappedAt > 600) {
       blink.classList.add('on')
       setTimeout(() => blink.classList.remove('on'), 140)

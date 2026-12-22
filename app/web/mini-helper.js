@@ -126,7 +126,7 @@ html.tucked .mini { visibility: hidden; }`
   function attach(stage) {
     const style = document.createElement('style'); style.textContent = css(); (document.head || document.documentElement).appendChild(style)
     const members = new Map()   // id → 成员，按 crew 顺序
-    let order = [], mood = 'idle', on = true
+    let order = [], mood = 'idle', on = true, resting = false
     let lapEpoch = 0             // 这一轮干活开始绕圈的时刻
     const laps = new Set()       // 待机时正在一起跑一圈的
     const onTrack = m => Math.abs(m.spot.x) <= RX   // 站位在跑道上（前四个）
@@ -162,7 +162,9 @@ html.tucked .mini { visibility: hidden; }`
     }
     function idle(m) {   // 站在自己的位置轻轻晃，隔 9–20 秒自己找点事：跑一圈 / 挥手 / 坐下看书（她自己的偶尔记笔记）
       stop(m); lap(m, false); frame(m, 'idle', 'bob')
+      if (resting || !visible()) return
       m.timer = setTimeout(() => {
+        if (resting || !visible()) return
         // 身后两侧那两个（在跑道外）不跑：从那里起跑和最前面那只同一个起点，会叠在一起
         const tricks = [...(onTrack(m) ? ['lap'] : []), 'wave', 'read', ...(m.i === 0 ? ['notes'] : [])]
         let t = tricks[Math.floor(Math.random() * tricks.length)]
@@ -234,6 +236,17 @@ html.tucked .mini { visibility: hidden; }`
       },
       setMood(m) { if (m === mood) return; mood = m; render() },
       setOn(v) { if (!!v === on) return; on = !!v; render() },
+      setResting(v) {
+        const next = !!v
+        if (next === resting) return
+        resting = next
+        if (!visible() || mood !== 'idle') return
+        for (const m of order) {
+          if (m.el.classList.contains('f-gift')) continue
+          if (resting) { stop(m); lap(m, false); place(m); frame(m, 'idle', 'bob') }
+          else if (!m.timer) idle(m)
+        }
+      },
       gift(id) {   // 刚收到时演一次：从上面落下来、捧着礼物鞠个躬，3.2 秒后回到现在的 mood
         const m = members.get(id)
         if (!m || !visible()) return
